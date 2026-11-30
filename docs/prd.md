@@ -115,6 +115,8 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
   Como usuário, quero atualizar documentos vencidos, reativando a publicação (mas não uso) de caronas.
 - **US20 — Alterar Status do Usuário** · `S` · Status: `Draft`
   Como admin, quero suspender, banir ou reativar granularmente o acesso de infratores com motivo logado.
+- **US21 — Autenticação com Supabase Auth, Guard e Interceptor** · `M` · Status: `Ready`
+  Como membro da comunidade acadêmica da UTFPR, quero criar conta, entrar com e-mail institucional e senha, manter minha sessão ao recarregar e sair pelo Supabase Auth, com proteção de rotas por guard e envio automático de JWT por interceptor, para usar minha identidade real em todo o aplicativo.
 
 **Como** [perfil], **eu quero** [ação] **para que** [objetivo].
 ### Should Have (Escopo Flexível)
@@ -137,7 +139,7 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 | ID | Regra |
 | :-- | :---- |
 | RN01 | |
-| **RN01** | Autenticação exclusiva via e-mail institucional validado (passwordless OTP). |
+| **RN01** | Autenticação exclusiva via e-mail institucional da UTFPR (`@alunos.utfpr.edu.br`, `@utfpr.edu.br`) e senha (mínimo de 6 caracteres) via Supabase Auth (substituindo o OTP simulado local do MVP). |
 | **RN02** | Condutor exige conta de passageiro ativa, ser maior de 18 anos, CNH e CRLV. |
 | **RN03** | CPF, CNH e CRLV precisam de aprovação manual do Administrador. |
 | **RN04** | Documento de condutor vencido bloqueia novas caronas, mantendo permissões de passageiro e caronas agendadas intactas. |
@@ -175,7 +177,7 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 ## ⚙️ 7. Requisitos Não Funcionais (Qualidade)
 
 > Só os que você consegue justificar na defesa.
-- **RNF01:** Segurança: Autenticação via OTP por e-mail institucional restrito (JWT + Refresh Token).
+- **RNF01:** Segurança: Autenticação via Supabase Auth com e-mail institucional restrito e emissão de JWT (`Authorization: Bearer <token>` injetado por interceptor funcional).
 - **RNF03/04:** Segurança/Auditoria: HTTPS rígido e geração de log em acessos a documentos (CPF/CNH/CRLV).
 - **RNF05:** Segurança: Role-Based Access Control (RBAC) no nível das requisições de API (Guards/Pipes).
 - **RNF06:** Segurança: Dados sensíveis de cartão gerenciados unicamente pelo gateway de pagamento (sandbox).
@@ -196,3 +198,4 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 | :--- | :----- | :---------- |
 | | 1.0.0 | Versão inicial via `/utf-prd` |
 | 2026-09-20 | 1.0.0 | Versão inicial gerada por entrevista /utf-prd (Fluxo fechado, escopo completo) |
+| 2026-11-30 | 1.1.0 | Inclusão da US21 e atualização de RN01/RNF01 para autenticação via Supabase Auth com e-mail institucional e senha. |
