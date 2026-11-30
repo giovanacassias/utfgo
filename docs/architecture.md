@@ -28,6 +28,7 @@
 
 > Definição **estrita**: nenhuma dependência entra sem aparecer aqui. Esta seção e o `package.json` contam a mesma história.
 
+- **BaaS / Autenticação:** **Supabase (Supabase Auth)** integrado ao frontend via `@supabase/supabase-js` (`apps/web`). Os dados de domínio permanecem temporariamente no `json-server` local até a etapa seguinte de migração.
 - **Backend:** NestJS (v12) + TypeScript.
 - **ORM:** Prisma ORM.
 - **Banco de Dados Relacional:** PostgreSQL 16.
@@ -43,6 +44,11 @@
 - **Injeção de Dependências:** Uso exclusivo da função funcional `inject()`, abolindo a injeção em construtores.
 - **Roteamento:** Lazy loading configurado por rotas de feature via `loadComponent` ou `loadChildren`.
 - **Regra de Ouro da Camada de Dados:** **Componente não fala com o servidor.** Todo acesso à API passa obrigatoriamente por uma camada de serviços/repositórios dedicada. No MVP da US01, o frontend usa `HttpClient` contra o `json-server` local; mudanças de contrato afetam apenas essa camada, nunca a interface gráfica.
+- **Autenticação e Sessão (Supabase Auth):**
+  - Identidade (criação de conta, login, restauração de sessão e logout) gerenciada pelo **Supabase Auth** via `@supabase/supabase-js`, encapsulada em `core/auth` (componentes nunca importam o cliente do Supabase diretamente).
+  - Emissão de token **JWT** anexado automaticamente às requisições do `HttpClient` por meio de **Functional Interceptor** (`Authorization: Bearer <token>`).
+  - Proteção de rotas via **Functional Route Guards** (`CanActivateFn`), redirecionando usuários não autenticados para `/entrar`.
+  - Nos testes automatizados (`Vitest`), o cliente do Supabase é sempre mockado/dublado (nunca realiza chamadas reais ao Supabase).
 
 ### 🧱 2.2. Backend — Regras Estruturais (IDs da Disciplina)
 - **Separação Estrita de Camadas (ID6):**
@@ -270,13 +276,19 @@ erDiagram
     }
 ```
 
-### 🌍 5.3. O Banco por Ambiente
+### 🌍 5.3. Ambientes, Segredos e Projeto Supabase
 
 | Ambiente | Onde roda | Como conecta |
 | :--- | :--- | :--- |
 | **Local** | Container Docker (`postgres:16-alpine` na porta 5432) | `postgresql://postgres:postgres@localhost:5432/utfgo?schema=public` |
 | **CI (GitHub Actions)** | Service Container PostgreSQL oficial na pipeline | Variável de ambiente `DATABASE_URL` fornecida via Action Service Container |
 | **Produção** | **Neon.tech** (PostgreSQL Serverless com Connection Pooling) | `DATABASE_URL` segura injetada na plataforma com flag `?sslmode=require&pgbouncer=true` |
+
+#### Projeto Supabase (Auth / BaaS)
+- **URL do projeto:** `https://gxukqqfgvccsslhuwwoy.supabase.co` (região **São Paulo** — `sa-east-1`).
+- **Configuração do painel:** Site URL definida como `http://localhost:4200` (`Authentication → URL Configuration`) e `Confirm email` desativado em desenvolvimento (`Authentication → Sign In / Providers → Email`).
+- **Onde ficam as configurações no frontend:** `apps/web/src/environments/environment.ts` e `apps/web/src/environments/environment.development.ts` armazenam `supabaseUrl` e `supabasePublishableKey`.
+- **Regra de segurança de chaves:** A chave publicável (`sb_publishable_...`) é pública por design e pode ir para o Git; a chave secreta (`sb_secret_...`) concede acesso administrativo total, portanto **nunca** pode ser commitada no repositório nem exposta no frontend.
 
 > 🔒 Credenciais e segredos **jamais** aparecem no repositório. O arquivo `.env.example` disponibiliza apenas as chaves modelo sem credenciais reais.
 
@@ -300,6 +312,7 @@ No MVP com `json-server`, o mock implementa `POST /auth/otp/send` e a validaçã
 | Data | Versão | O que mudou |
 | :--- | :----- | :---------- |
 | 2026-10-02 | 1.0.0 | Versão inicial completa produzida via `/utf-architecture` e aprovada pelo Arquiteto. |
+| 2026-11-30 | 1.1.0 | Inclusão do Supabase Auth, `@supabase/supabase-js`, estratégia de guard/interceptor e configuração de ambientes/segredos (`chore/supabase-auth`). |
 
 ---
 
