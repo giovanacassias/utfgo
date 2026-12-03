@@ -139,7 +139,7 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 | ID | Regra |
 | :-- | :---- |
 | RN01 | |
-| **RN01** | Autenticação exclusiva via e-mail institucional da UTFPR (`@alunos.utfpr.edu.br`, `@utfpr.edu.br`) e senha (mínimo de 6 caracteres) via Supabase Auth (substituindo o OTP simulado local do MVP). |
+| **RN01** | Autenticação exclusiva via e-mail institucional da UTFPR (`@alunos.utfpr.edu.br`, `@utfpr.edu.br`) e senha (mínimo de 8 caracteres) via Supabase Auth (substituindo o OTP simulado local do MVP). |
 | **RN02** | Condutor exige conta de passageiro ativa, ser maior de 18 anos, CNH e CRLV. |
 | **RN03** | CPF, CNH e CRLV precisam de aprovação manual do Administrador. |
 | **RN04** | Documento de condutor vencido bloqueia novas caronas, mantendo permissões de passageiro e caronas agendadas intactas. |
