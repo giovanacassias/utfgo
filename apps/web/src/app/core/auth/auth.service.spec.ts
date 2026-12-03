@@ -342,20 +342,33 @@ describe('AuthService — Supabase Auth', () => {
   });
 
   describe('login()', () => {
-    it('validates institutional email and minimum password length before calling Supabase', async () => {
+    it('validates institutional email and non-empty password before calling Supabase', async () => {
       await expect(
         service.login({ email: 'ana@gmail.com', password: 'Password1!' }),
       ).rejects.toThrow('Informe um e-mail institucional da UTFPR.');
 
       await expect(
         service.login({ email: activeUser.email, password: '' }),
-      ).rejects.toThrow('A senha deve ter pelo menos 8 caracteres.');
+      ).rejects.toThrow('Informe sua senha.');
+
+      expect(supabaseMock.auth.signInWithPassword).not.toHaveBeenCalled();
+    });
+
+    it('sends short non-empty passwords to signInWithPassword and translates invalid credentials into Portuguese', async () => {
+      supabaseMock.auth.signInWithPassword.mockResolvedValue({
+        data: { user: null, session: null },
+        error: { message: 'Invalid login credentials', status: 400 },
+      });
 
       await expect(
         service.login({ email: activeUser.email, password: 'short' }),
-      ).rejects.toThrow('A senha deve ter pelo menos 8 caracteres.');
+      ).rejects.toThrow('E-mail ou senha incorretos.');
 
-      expect(supabaseMock.auth.signInWithPassword).not.toHaveBeenCalled();
+      expect(supabaseMock.auth.signInWithPassword).toHaveBeenCalledWith({
+        email: activeUser.email,
+        password: 'short',
+      });
+      expect(service.session()).toBeNull();
     });
 
     it('authenticates an ACTIVE user via signInWithPassword and keeps access_token in session', async () => {

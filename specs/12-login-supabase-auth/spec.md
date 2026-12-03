@@ -45,7 +45,7 @@ Esta história substitui a identidade simulada pela autenticação real com **Su
     - **Fraca** *(aceitável — libera envio)*: `>= 8` caracteres com apenas um tipo de caractere (ex.: somente letras ou somente números), exibindo o rótulo `Fraca`, status de senha aceitável e orientação do que falta para fortalecer (ex.: combinar letras e números).
     - **Média** *(aceitável — libera envio)*: `>= 8` caracteres combinando letras e números (sem atender a todos os critérios de `Forte`), exibindo o rótulo `Média`, status de senha aceitável e orientação do que falta para atingir `Forte` (mais de 8 caracteres, letra maiúscula, minúscula, número e símbolo).
     - **Forte** *(aceitável — libera envio)*: **mais de 8 caracteres (`> 8`)** combinando letra maiúscula, letra minúscula, número e símbolo/caractere especial, exibindo o rótulo `Forte` e status sem pendências.
-  - Em `/entrar`, exibe-se apenas o campo de senha com botão de mostrar/ocultar (sem barra de força).
+  - Em `/entrar`, exibe-se apenas o campo de senha com botão de mostrar/ocultar (sem barra de força, sem placeholder/dica de tamanho mínimo e sem validação local de mínimo de 8 caracteres — o erro de senha aparece apenas na tentativa de login).
 - **Restauração de sessão no reload:**
   - Ao recarregar a página (`F5`), o `AuthService` consulta a sessão ativa no Supabase (`getSession()`) e sincroniza o perfil/carteira do usuário antes de o `authGuard` / `adminGuard` decidir redirecionar, evitando falso logout durante o carregamento.
 - **Functional Interceptor (`authInterceptor`) e tratamento centralizado:**
@@ -61,7 +61,8 @@ Esta história substitui a identidade simulada pela autenticação real com **Su
   - E-mail vazio, malformado ou fora do domínio institucional: `"Informe um e-mail institucional da UTFPR."`
   - Nome vazio ao criar conta: `"Informe seu nome completo."`
   - Câmpus vazio ao criar conta: `"Informe seu câmpus."`
-  - Senha vazia ou com menos de 8 caracteres: `"A senha deve ter pelo menos 8 caracteres."`
+  - Senha vazia ou com menos de 8 caracteres ao criar conta: `"A senha deve ter pelo menos 8 caracteres."`
+  - Senha vazia ao entrar: `"Informe sua senha."` (no login, senhas preenchidas com menos de 8 caracteres não exibem política de tamanho mínimo e seguem para autenticação, retornando `"E-mail ou senha incorretos."` quando inválidas).
   - Credenciais inválidas no login (`Invalid login credentials` / 400): `"E-mail ou senha incorretos."`
   - E-mail já cadastrado no Supabase (`User already registered`): `"Este e-mail já está cadastrado. Entre na sua conta."`
   - Conta suspensa: `"Sua conta está suspensa."`
@@ -107,11 +108,11 @@ Esta história substitui a identidade simulada pela autenticação real com **Su
 
 ### Autenticação com Supabase Auth (`ID21`)
 - [ ] **CA1 — Criação de conta:** Dado um visitante em `/criar-conta` com nome, e-mail institucional válido, câmpus e senha (`>= 8` caracteres), quando submete o formulário, então o `AuthService` cria a conta no Supabase Auth (`signUp`), sincroniza usuário e carteira no `json-server`, inicia sessão com JWT e redireciona para `returnUrl` válido ou `/inicio`.
-- [ ] **CA2 — Login com e-mail e senha:** Dado um usuário cadastrado com status `ACTIVE`, quando informa e-mail institucional e senha válidos (`>= 8` caracteres) em `/entrar`, então o `AuthService` autentica via `signInWithPassword`, mantém o `access_token` na sessão e redireciona para `returnUrl` válido ou `/inicio`.
+- [ ] **CA2 — Login com e-mail e senha:** Dado um usuário cadastrado com status `ACTIVE`, quando informa e-mail institucional válido e senha preenchida em `/entrar`, então o `AuthService` autentica via `signInWithPassword` (sem exigir tamanho mínimo local no login), mantém o `access_token` na sessão e redireciona para `returnUrl` válido ou `/inicio`.
 - [ ] **CA3 — Persistência ao recarregar:** Dado um usuário autenticado no Supabase Auth, quando recarrega a aplicação em uma rota protegida, então a sessão é restaurada assincronamente antes da decisão do guard e o usuário permanece conectado.
 - [ ] **CA4 — Logout:** Dado um usuário autenticado, quando aciona sair, então o `AuthService` chama `supabase.auth.signOut()`, zera a sessão reativa e redireciona para `/entrar`.
-- [ ] **CA5 — Mensagens de erro em português:** Dado e-mail não institucional, campos obrigatórios vazios, senha `< 8` caracteres, credenciais inválidas, e-mail duplicado, conta suspensa/banida ou falha de rede, quando a ação é executada, então a interface exibe exatamente as mensagens de erro em português definidas na seção 1.
-- [ ] **CA15 — Experiência de senha e barra dinâmica de força:** Dado o formulário em `/criar-conta`, quando o usuário digita a senha, então a barra dinâmica classifica em tempo real entre insuficiente (`< 8` caracteres, bloqueando o envio), `Fraca` (`>= 8` com um tipo de caractere, aceitável), `Média` (`>= 8` com letras e números, aceitável) e `Forte` (`> 8` com maiúscula, minúscula, número e símbolo, aceitável), exibindo o que falta para fortalecer; a barra não aparece em `/entrar`; e ambas as telas (`/entrar` e `/criar-conta`) possuem botão acessível para mostrar/ocultar a senha e não exibem o aviso antigo de PIN sem senha.
+- [ ] **CA5 — Mensagens de erro em português:** Dado e-mail não institucional, campos obrigatórios vazios, senha `< 8` caracteres no cadastro, senha vazia no login, credenciais inválidas, e-mail duplicado, conta suspensa/banida ou falha de rede, quando a ação é executada, então a interface exibe exatamente as mensagens de erro em português definidas na seção 1 (sem revelar a política de mínimo de 8 caracteres na tela `/entrar`).
+- [ ] **CA15 — Experiência de senha e barra dinâmica de força:** Dado o formulário em `/criar-conta`, quando o usuário digita a senha, então a barra dinâmica classifica em tempo real entre insuficiente (`< 8` caracteres, bloqueando o envio), `Fraca` (`>= 8` com um tipo de caractere, aceitável), `Média` (`>= 8` com letras e números, aceitável) e `Forte` (`> 8` com maiúscula, minúscula, número e símbolo, aceitável), exibindo o que falta para fortalecer; a barra, dicas de tamanho mínimo e validação de mínimo de 8 caracteres não aparecem em `/entrar`; e ambas as telas (`/entrar` e `/criar-conta`) possuem botão acessível para mostrar/ocultar a senha e não exibem o aviso antigo de PIN sem senha.
 
 ### Proteção de Rotas (`ID19`)
 - [ ] **CA6 — Rotas abertas vs. protegidas:** Dado um visitante não autenticado, quando acessa `/`, `/entrar` ou `/criar-conta`, então tem acesso liberado; quando acessa `/inicio`, `/caronas`, `/cofrinho`, `/meu-historico`, `/meu-perfil` ou `/pontos-de-encontro`, então o `authGuard` redireciona para `/entrar` preservando `returnUrl`.

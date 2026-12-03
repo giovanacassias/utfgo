@@ -21,6 +21,7 @@ const INSTITUTIONAL_EMAIL_ERROR = 'Informe um e-mail institucional da UTFPR.';
 const NAME_REQUIRED_ERROR = 'Informe seu nome completo.';
 const CAMPUS_REQUIRED_ERROR = 'Informe seu câmpus.';
 const PASSWORD_LENGTH_ERROR = 'A senha deve ter pelo menos 8 caracteres.';
+const PASSWORD_REQUIRED_ERROR = 'Informe sua senha.';
 const INVALID_CREDENTIALS_ERROR = 'E-mail ou senha incorretos.';
 const DUPLICATE_EMAIL_ERROR = 'Este e-mail já está cadastrado. Entre na sua conta.';
 const SUSPENDED_ACCOUNT_ERROR = 'Sua conta está suspensa.';
@@ -128,8 +129,8 @@ export class AuthService {
     if (!normalizedEmail) {
       throw new Error(INSTITUTIONAL_EMAIL_ERROR);
     }
-    if (password.length < 8) {
-      throw new Error(PASSWORD_LENGTH_ERROR);
+    if (!password) {
+      throw new Error(PASSWORD_REQUIRED_ERROR);
     }
 
     this.ensureAuthListener();
