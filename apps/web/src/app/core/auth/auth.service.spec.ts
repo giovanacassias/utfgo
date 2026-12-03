@@ -1,16 +1,65 @@
-import { TestBed } from '@angular/core/testing';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { firstValueFrom } from 'rxjs';
-import { vi } from 'vitest';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { AuthChangeEvent, Session, SupabaseClient } from '@supabase/supabase-js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { API_URL } from '../api-url.token';
+import { AuthSession, User, Wallet } from '../models/auth.model';
 
 import { AuthService } from './auth.service';
 import { INSTITUTIONAL_EMAIL_DOMAINS } from './institutional-email.config';
-import { RegistrationData, User } from '../models/auth.model';
+import { SUPABASE_CLIENT } from './supabase-client.token';
 
-describe('AuthService — envio de OTP', () => {
+type AuthStateCallback = (event: AuthChangeEvent, session: Session | null) => void;
+
+interface SupabaseMockHarness {
+  client: SupabaseClient;
+  auth: {
+    signUp: ReturnType<typeof vi.fn>;
+    signInWithPassword: ReturnType<typeof vi.fn>;
+    getSession: ReturnType<typeof vi.fn>;
+    signOut: ReturnType<typeof vi.fn>;
+    onAuthStateChange: ReturnType<typeof vi.fn>;
+  };
+  unsubscribe: ReturnType<typeof vi.fn>;
+  emitAuthChange: (event: AuthChangeEvent, session: Partial<Session> | null) => void;
+}
+
+function createSupabaseMock(): SupabaseMockHarness {
+  let listener: AuthStateCallback | null = null;
+  const unsubscribe = vi.fn();
+
+  const auth = {
+    signUp: vi.fn(),
+    signInWithPassword: vi.fn(),
+    getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+    signOut: vi.fn().mockResolvedValue({ error: null }),
+    onAuthStateChange: vi.fn((callback: AuthStateCallback) => {
+      listener = callback;
+      return { data: { subscription: { unsubscribe } } };
+    }),
+  };
+
+  return {
+    client: { auth } as unknown as SupabaseClient,
+    auth,
+    unsubscribe,
+    emitAuthChange(event, session) {
+      listener?.(event, session as Session | null);
+    },
+  };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+describe('AuthService — Supabase Auth', () => {
   let service: AuthService;
   let http: HttpTestingController;
+  let supabaseMock: SupabaseMockHarness;
 
   const activeUser: User = {
     id: 'user-1',
@@ -21,668 +70,645 @@ describe('AuthService — envio de OTP', () => {
     status: 'ACTIVE',
   };
 
-  beforeEach(() => {
-    TestBed.configureTestingModule({
-      providers: [AuthService, provideHttpClient(), provideHttpClientTesting()],
-    });
-
-    service = TestBed.inject(AuthService);
-    http = TestBed.inject(HttpTestingController);
-  });
-
-  afterEach(() => http.verify());
-
-  it('accepts only the institutional allowlist for login and registration', () => {
-    expect(service.isInstitutionalEmail('ana@alunos.utfpr.edu.br')).toBe(true);
-    expect(service.isInstitutionalEmail('servidor@utfpr.edu.br')).toBe(true);
-    expect(service.isInstitutionalEmail('ana@gmail.com')).toBe(false);
-    expect(service.isInstitutionalEmail('ana@aluno.utfpr.edu.br')).toBe(false);
-    expect(service.isInstitutionalEmail('')).toBe(false);
-  });
-
-  it('blocks an invalid login email without making an API request', async () => {
-    await expect(firstValueFrom(service.sendLoginOtp('ana@gmail.com'))).rejects.toThrow(
-      'Informe um e-mail institucional da UTFPR.',
-    );
-  });
-
-  it('blocks registration without a name or with a duplicate email', async () => {
-    const registration: RegistrationData = {
-      name: '',
-      email: 'ana@alunos.utfpr.edu.br',
-      campus: 'Curitiba',
-    };
-
-    await expect(firstValueFrom(service.sendRegistrationOtp(registration))).rejects.toThrow(
-      'Informe seu nome completo.',
-    );
-
-    const duplicate: RegistrationData = {
-      name: 'Ana UTFPR',
-      email: activeUser.email,
-      campus: 'Curitiba',
-    };
-    const request = firstValueFrom(service.sendRegistrationOtp(duplicate));
-    const lookup = http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br');
-    lookup.flush([activeUser]);
-
-    await expect(request).rejects.toThrow('Este e-mail já está cadastrado. Entre na sua conta.');
-  });
-
-  it('does not overwrite pending registration data when the email is duplicated', async () => {
-    const pending: RegistrationData = {
-      name: 'Bia UTFPR',
-      email: 'bia@utfpr.edu.br',
-      campus: 'Pato Branco',
-    };
-    const firstRequest = firstValueFrom(service.sendRegistrationOtp(pending));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    const firstSend = http.expectOne('/api/auth/otp/send');
-    firstSend.flush({ accepted: true });
-    await firstRequest;
-
-    const duplicateRequest = firstValueFrom(
-      service.sendRegistrationOtp({
-        name: 'Outra Pessoa',
-        email: activeUser.email,
-        campus: 'Curitiba',
-      }),
-    );
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-
-    await expect(duplicateRequest).rejects.toThrow(
-      'Este e-mail já está cadastrado. Entre na sua conta.',
-    );
-    expect(service.pendingRegistration()).toEqual(pending);
-  });
-
-  it('blocks login when the institutional email is not registered', async () => {
-    const request = firstValueFrom(service.sendLoginOtp('novo@utfpr.edu.br'));
-    const lookup = http.expectOne('/api/users?email=novo%40utfpr.edu.br');
-    lookup.flush([]);
-
-    await expect(request).rejects.toThrow('E-mail não cadastrado. Crie uma conta primeiro.');
-  });
-
-  it.each(['SUSPENDED', 'BANNED'] as const)('blocks login for a %s account', async (status) => {
-    const request = firstValueFrom(service.sendLoginOtp(activeUser.email));
-    const lookup = http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br');
-    lookup.flush([{ ...activeUser, status }]);
-
-    await expect(request).rejects.toThrow(
-      status === 'SUSPENDED' ? 'Sua conta está suspensa.' : 'Sua conta está banida.',
-    );
-  });
-
-  it('generates a six-digit OTP valid for ten minutes for an active login', async () => {
-    const request = firstValueFrom(service.sendLoginOtp(activeUser.email));
-    const lookup = http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br');
-    lookup.flush([activeUser]);
-
-    const send = http.expectOne('/api/auth/otp/send');
-    expect(send.request.method).toBe('POST');
-    expect(send.request.body.email).toBe(activeUser.email);
-    expect(send.request.body.code).toMatch(/^\d{6}$/);
-    expect(new Date(send.request.body.expiresAt).getTime()).toBeGreaterThan(Date.now());
-    expect(new Date(send.request.body.expiresAt).getTime()).toBeLessThanOrEqual(
-      Date.now() + 10 * 60 * 1000,
-    );
-    send.flush({ accepted: true });
-
-    const challenge = await request;
-    expect(challenge.code).toBe(send.request.body.code);
-    expect(challenge.email).toBe(activeUser.email);
-  });
-
-  it('keeps registration data pending while sending its OTP', async () => {
-    const registration: RegistrationData = {
-      name: 'Bia UTFPR',
-      email: 'bia@utfpr.edu.br',
-      campus: 'Pato Branco',
-    };
-    const request = firstValueFrom(service.sendRegistrationOtp(registration));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    const send = http.expectOne('/api/auth/otp/send');
-    send.flush({ accepted: true });
-
-    await request;
-    expect(service.pendingRegistration()).toEqual(registration);
-  });
-
-  it('generates a new OTP and restarts its ten-minute validity on resend', async () => {
-    const first = firstValueFrom(service.sendLoginOtp(activeUser.email));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    const firstSend = http.expectOne('/api/auth/otp/send');
-    firstSend.flush({ accepted: true });
-    const firstChallenge = await first;
-
-    const resend = firstValueFrom(service.resendOtp());
-    const resendRequest = http.expectOne('/api/auth/otp/send');
-    expect(resendRequest.request.body.email).toBe(activeUser.email);
-    expect(resendRequest.request.body.code).toMatch(/^\d{6}$/);
-    expect(resendRequest.request.body.code).not.toBe(firstChallenge.code);
-    resendRequest.flush({ accepted: true });
-
-    const resentChallenge = await resend;
-    expect(resentChallenge.code).not.toBe(firstChallenge.code);
-    expect(new Date(resentChallenge.expiresAt).getTime()).toBeGreaterThan(Date.now());
-  });
-
-  it('returns a friendly network error and preserves registration data', async () => {
-    const registration: RegistrationData = {
-      name: 'Carlos UTFPR',
-      email: 'carlos@alunos.utfpr.edu.br',
-      campus: 'Londrina',
-    };
-    const request = firstValueFrom(service.sendRegistrationOtp(registration));
-    http.expectOne('/api/users?email=carlos%40alunos.utfpr.edu.br').flush([]);
-    http.expectOne('/api/auth/otp/send').error(new ProgressEvent('error'));
-
-    await expect(request).rejects.toThrow(
-      'Não foi possível enviar o código. Verifique sua conexão e tente novamente.',
-    );
-    expect(service.pendingRegistration()).toEqual(registration);
-  });
-
-  it('preserves the previous pending registration when the duplicate lookup fails', async () => {
-    const pending: RegistrationData = {
-      name: 'Duda UTFPR',
-      email: 'duda@utfpr.edu.br',
-      campus: 'Dois Vizinhos',
-    };
-    const firstRequest = firstValueFrom(service.sendRegistrationOtp(pending));
-    http.expectOne('/api/users?email=duda%40utfpr.edu.br').flush([]);
-    http.expectOne('/api/auth/otp/send').flush({ accepted: true });
-    await firstRequest;
-
-    const failedRequest = firstValueFrom(
-      service.sendRegistrationOtp({
-        name: 'Nova Pessoa',
-        email: 'novo@utfpr.edu.br',
-        campus: 'Curitiba',
-      }),
-    );
-    http.expectOne('/api/users?email=novo%40utfpr.edu.br').error(new ProgressEvent('error'));
-
-    await expect(failedRequest).rejects.toThrow(
-      'Não foi possível enviar o código. Verifique sua conexão e tente novamente.',
-    );
-    expect(service.pendingRegistration()).toEqual(pending);
-  });
-});
-
-describe('AuthService — confirmação de OTP e sessão', () => {
-  let service: AuthService;
-  let http: HttpTestingController;
-
-  const activeUser: User = {
-    id: 'user-1',
-    name: 'Ana UTFPR',
-    email: 'ana@alunos.utfpr.edu.br',
-    campus: 'Curitiba',
-    role: 'PASSENGER',
-    status: 'ACTIVE',
+  const activeWallet: Wallet = {
+    id: 'wallet-user-1',
+    userId: 'user-1',
+    tokenBalance: 7,
+    penaltyPoints: 0,
+    updatedAt: '2026-10-02T00:00:00.000Z',
   };
 
-  beforeEach(() => {
-    localStorage.clear();
+  function setupService(providers: unknown[] = []): void {
     TestBed.resetTestingModule();
+    supabaseMock = createSupabaseMock();
+
     TestBed.configureTestingModule({
-      providers: [AuthService, provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        AuthService,
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: SUPABASE_CLIENT, useValue: supabaseMock.client },
+        { provide: API_URL, useValue: '/api/' },
+        ...providers,
+      ],
     });
 
     service = TestBed.inject(AuthService);
     http = TestBed.inject(HttpTestingController);
+  }
+
+  beforeEach(() => {
+    setupService();
   });
 
   afterEach(() => {
     http.verify();
     vi.restoreAllMocks();
-    localStorage.clear();
   });
 
-  it('confirms a valid login OTP and persists the authenticated session', async () => {
-    const loginRequest = firstValueFrom(service.sendLoginOtp(activeUser.email));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    const sendRequest = http.expectOne('/api/auth/otp/send');
-    sendRequest.flush({ accepted: true });
-    const challenge = await loginRequest;
-
-    const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    http.expectOne('/api/wallets?userId=user-1').flush([
-      {
-        id: 'wallet-1',
-        userId: 'user-1',
-        tokenBalance: 7,
-        penaltyPoints: 0,
-        updatedAt: '2026-10-02T00:00:00.000Z',
-      },
-    ]);
-    const session = await confirmation;
-    expect(session.wallet?.tokenBalance).toBe(7);
-
-    expect(session.user).toEqual(activeUser);
-    expect(session.token).toBeTruthy();
-    expect(service.session()).toEqual(session);
-    expect(JSON.parse(localStorage.getItem('utfgo.auth.session') ?? 'null')).toEqual(session);
-  });
-
-  it('uses the server to verify the administrator OTP and stores the issued token', async () => {
-    const admin: User = { ...activeUser, role: 'ADMIN' };
-    const login = firstValueFrom(service.sendLoginOtp(admin.email));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([admin]);
-    http.expectOne('/api/auth/otp/send').flush({ serverVerified: true });
-    await login;
-
-    const confirmation = firstValueFrom(service.confirmOtp('123456'));
-    const verify = http.expectOne('/api/auth/otp/verify');
-    expect(verify.request.body).toEqual({ email: admin.email, code: '123456' });
-    verify.flush({
-      user: admin,
-      wallet: { id: 'wallet-1', userId: admin.id, tokenBalance: 0, penaltyPoints: 0, updatedAt: '2026-11-22' },
-      token: 'server-issued-admin-token',
-    });
-    expect((await confirmation).token).toBe('server-issued-admin-token');
-    expect(service.session()?.user.role).toBe('ADMIN');
-  });
-
-  it('confirms a valid registration OTP by creating the pending user and session', async () => {
-    const registration = {
-      name: 'Bia UTFPR',
-      email: 'bia@utfpr.edu.br',
-      campus: 'Pato Branco',
-    };
-    const registrationRequest = firstValueFrom(service.sendRegistrationOtp(registration));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    const sendRequest = http.expectOne('/api/auth/otp/send');
-    sendRequest.flush({ accepted: true });
-    const challenge = await registrationRequest;
-
-    const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-    const createRequest = http.expectOne('/api/users');
-    expect(createRequest.request.method).toBe('POST');
-    expect(createRequest.request.body).toMatchObject({
-      ...registration,
-      role: 'PASSENGER',
-      status: 'ACTIVE',
-    });
-    createRequest.flush(createRequest.request.body);
-
-    const walletRequest = http.expectOne('/api/wallets');
-    expect(walletRequest.request.body).toMatchObject({
-      userId: createRequest.request.body.id,
-      tokenBalance: 0,
-      penaltyPoints: 0,
-    });
-    walletRequest.flush({ id: 'wallet-2', ...walletRequest.request.body });
-    const session = await confirmation;
-
-    expect(session.user).toEqual({
-      id: createRequest.request.body.id,
-      ...registration,
-      role: 'PASSENGER',
-      status: 'ACTIVE',
-    });
-    expect(service.session()).toEqual(session);
-  });
-
-  it('does not save a partial session if wallet creation fails', async () => {
-    const request = firstValueFrom(
-      service.sendRegistrationOtp({ name: 'Bia', email: 'bia@utfpr.edu.br', campus: 'Curitiba' }),
-    );
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    http.expectOne('/api/auth/otp/send').flush({});
-    const challenge = await request;
-    const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-    const create = http.expectOne('/api/users');
-    const user = create.request.body;
-    create.flush(user);
-    http.expectOne('/api/wallets').error(new ProgressEvent('error'));
-    await expect(confirmation).rejects.toThrow();
+  it('does not call Supabase Auth on instantiation', () => {
+    expect(supabaseMock.auth.getSession).not.toHaveBeenCalled();
+    expect(supabaseMock.auth.onAuthStateChange).not.toHaveBeenCalled();
+    expect(supabaseMock.auth.signOut).not.toHaveBeenCalled();
     expect(service.session()).toBeNull();
-    expect(localStorage.getItem('utfgo.auth.session')).toBeNull();
+  });
 
-    const retry = firstValueFrom(service.confirmOtp(challenge.code));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([user]);
-    http.expectOne(`/api/wallets?userId=${user.id}`).flush([
-      {
-        id: 'wallet-2',
-        userId: user.id,
+  describe('validação de e-mail institucional', () => {
+    it('accepts only the institutional allowlist for login and registration', () => {
+      expect(service.isInstitutionalEmail('ana@alunos.utfpr.edu.br')).toBe(true);
+      expect(service.isInstitutionalEmail('servidor@utfpr.edu.br')).toBe(true);
+      expect(service.isInstitutionalEmail('ana@gmail.com')).toBe(false);
+      expect(service.isInstitutionalEmail('ana@aluno.utfpr.edu.br')).toBe(false);
+      expect(service.isInstitutionalEmail('pessoa@@utfpr.edu.br')).toBe(false);
+      expect(service.isInstitutionalEmail('')).toBe(false);
+    });
+
+    it('uses configured INSTITUTIONAL_EMAIL_DOMAINS instead of defaults', () => {
+      setupService([{ provide: INSTITUTIONAL_EMAIL_DOMAINS, useValue: ['Campus.Example'] }]);
+
+      expect(service.isInstitutionalEmail(' Ana@campus.example ')).toBe(true);
+      expect(service.isInstitutionalEmail('ana@utfpr.edu.br')).toBe(false);
+      expect(service.isInstitutionalEmail('ana@sub.campus.example')).toBe(false);
+    });
+  });
+
+  describe('register()', () => {
+    it('validates required fields and password length before calling Supabase', async () => {
+      await expect(
+        service.register({
+          name: '   ',
+          email: 'ana@alunos.utfpr.edu.br',
+          campus: 'Curitiba',
+          password: 'Password1!',
+        }),
+      ).rejects.toThrow('Informe seu nome completo.');
+
+      await expect(
+        service.register({
+          name: 'Ana UTFPR',
+          email: 'ana@gmail.com',
+          campus: 'Curitiba',
+          password: 'Password1!',
+        }),
+      ).rejects.toThrow('Informe um e-mail institucional da UTFPR.');
+
+      await expect(
+        service.register({
+          name: 'Ana UTFPR',
+          email: 'ana@alunos.utfpr.edu.br',
+          campus: ' ',
+          password: 'Password1!',
+        }),
+      ).rejects.toThrow('Informe seu câmpus.');
+
+      await expect(
+        service.register({
+          name: 'Ana UTFPR',
+          email: 'ana@alunos.utfpr.edu.br',
+          campus: 'Curitiba',
+          password: '1234567',
+        }),
+      ).rejects.toThrow('A senha deve ter pelo menos 8 caracteres.');
+
+      expect(supabaseMock.auth.signUp).not.toHaveBeenCalled();
+    });
+
+    it('creates account via signUp, syncs User and Wallet in json-server, and stores JWT session', async () => {
+      supabaseMock.auth.signUp.mockResolvedValue({
+        data: {
+          user: {
+            id: 'supa-user-1',
+            email: 'bia@utfpr.edu.br',
+            user_metadata: { name: 'Bia UTFPR', campus: 'Pato Branco' },
+          },
+          session: { access_token: 'jwt-register-token' },
+        },
+        error: null,
+      });
+
+      const registerPromise = service.register({
+        name: '  Bia UTFPR ',
+        email: ' BIA@UTFPR.EDU.BR ',
+        campus: ' Pato Branco ',
+        password: 'Password1!',
+      });
+
+      expect(supabaseMock.auth.signUp).toHaveBeenCalledWith({
+        email: 'bia@utfpr.edu.br',
+        password: 'Password1!',
+        options: {
+          data: {
+            name: 'Bia UTFPR',
+            campus: 'Pato Branco',
+          },
+        },
+      });
+
+      await flushMicrotasks();
+      const userLookup = http.expectOne('/api/users?email=bia%40utfpr.edu.br');
+      expect(userLookup.request.method).toBe('GET');
+      userLookup.flush([]);
+
+      await flushMicrotasks();
+      const userCreate = http.expectOne('/api/users');
+      expect(userCreate.request.method).toBe('POST');
+      expect(userCreate.request.body).toMatchObject({
+        name: 'Bia UTFPR',
+        email: 'bia@utfpr.edu.br',
+        campus: 'Pato Branco',
+        role: 'PASSENGER',
+        status: 'ACTIVE',
+      });
+      const createdUser: User = {
+        ...userCreate.request.body,
+      };
+      userCreate.flush(createdUser);
+
+      await flushMicrotasks();
+      const walletLookup = http.expectOne(
+        `/api/wallets?userId=${encodeURIComponent(createdUser.id)}`,
+      );
+      expect(walletLookup.request.method).toBe('GET');
+      walletLookup.flush([]);
+
+      await flushMicrotasks();
+      const walletCreate = http.expectOne('/api/wallets');
+      expect(walletCreate.request.method).toBe('POST');
+      expect(walletCreate.request.body).toMatchObject({
+        userId: createdUser.id,
         tokenBalance: 0,
         penaltyPoints: 0,
-        updatedAt: '2026-01-01',
-      },
-    ]);
-    expect((await retry).wallet?.userId).toBe(user.id);
-  });
+      });
+      const createdWallet: Wallet = {
+        ...walletCreate.request.body,
+      };
+      walletCreate.flush(createdWallet);
 
-  it('resumes registration after wallet creation fails and the service restarts', async () => {
-    const registration = { name: 'Bia', email: 'bia@utfpr.edu.br', campus: 'Curitiba' };
-    const request = firstValueFrom(service.sendRegistrationOtp(registration));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    http.expectOne('/api/auth/otp/send').flush({});
-    const challenge = await request;
-    const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-    const create = http.expectOne('/api/users');
-    const user = create.request.body;
-    create.flush(user);
-    http.expectOne('/api/wallets').error(new ProgressEvent('error'));
-    await expect(confirmation).rejects.toThrow();
-    expect(service.session()).toBeNull();
-
-    TestBed.resetTestingModule();
-    TestBed.configureTestingModule({
-      providers: [AuthService, provideHttpClient(), provideHttpClientTesting()],
+      const session = await registerPromise;
+      expect(session).toEqual({
+        user: createdUser,
+        wallet: createdWallet,
+        token: 'jwt-register-token',
+      });
+      expect(service.session()).toEqual(session);
     });
-    service = TestBed.inject(AuthService);
-    http = TestBed.inject(HttpTestingController);
-    const resumed = firstValueFrom(service.sendRegistrationOtp(registration));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([user]);
-    http.expectOne('/api/auth/otp/send').flush({});
-    const newChallenge = await resumed;
-    const retry = firstValueFrom(service.confirmOtp(newChallenge.code));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([user]);
-    http.expectOne(`/api/wallets?userId=${user.id}`).flush([]);
-    const wallet = http.expectOne('/api/wallets');
-    wallet.flush({ id: 'wallet-recovery', ...wallet.request.body });
-    expect((await retry).user).toEqual(user);
-    expect(service.pendingRegistration()).toBeNull();
-  });
 
-  it('records recovery before the wallet request completes', async () => {
-    const registration = { name: 'Bia', email: 'bia@utfpr.edu.br', campus: 'Curitiba' };
-    const request = firstValueFrom(service.sendRegistrationOtp(registration));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    http.expectOne('/api/auth/otp/send').flush({});
-    const challenge = await request;
-    const subscription = service.confirmOtp(challenge.code).subscribe();
-    const create = http.expectOne('/api/users');
-    const user = create.request.body;
-    create.flush(user);
-    expect(
-      JSON.parse(
-        localStorage.getItem('utfgo.auth.registration-recovery.bia%40utfpr.edu.br') ?? 'null',
-      ),
-    ).toEqual(user);
-    subscription.unsubscribe();
-    http.expectOne('/api/wallets');
-  });
+    it('translates duplicate email errors from Supabase into Portuguese', async () => {
+      supabaseMock.auth.signUp.mockResolvedValue({
+        data: { user: null, session: null },
+        error: { message: 'User already registered', status: 422 },
+      });
 
-  it('recovers a user when the response to user creation is lost', async () => {
-    const registration = { name: 'Bia', email: 'bia@utfpr.edu.br', campus: 'Curitiba' };
-    const request = firstValueFrom(service.sendRegistrationOtp(registration));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    http.expectOne('/api/auth/otp/send').flush({});
-    const challenge = await request;
-    const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-    const create = http.expectOne('/api/users');
-    const persisted = create.request.body;
-    expect(persisted.id).toBeTruthy();
-    create.error(new ProgressEvent('error'));
-    await expect(confirmation).rejects.toThrow();
-    const retry = firstValueFrom(service.confirmOtp(challenge.code));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([persisted]);
-    http.expectOne(`/api/wallets?userId=${persisted.id}`).flush([]);
-    const wallet = http.expectOne('/api/wallets');
-    wallet.flush({ id: 'wallet', ...wallet.request.body });
-    expect((await retry).user.id).toBe(persisted.id);
-  });
+      await expect(
+        service.register({
+          name: 'Ana UTFPR',
+          email: activeUser.email,
+          campus: 'Curitiba',
+          password: 'Password1!',
+        }),
+      ).rejects.toThrow('Este e-mail já está cadastrado. Entre na sua conta.');
 
-  it('keeps recovery records for different registrations independent', async () => {
-    const first = { name: 'Bia', email: 'bia@utfpr.edu.br', campus: 'Curitiba' };
-    const second = { name: 'Ana', email: 'ana@utfpr.edu.br', campus: 'Pato Branco' };
-    const start = async (registration: RegistrationData) => {
-      const request = firstValueFrom(service.sendRegistrationOtp(registration));
-      http.expectOne(`/api/users?email=${encodeURIComponent(registration.email)}`).flush([]);
-      http.expectOne('/api/auth/otp/send').flush({});
-      const challenge = await request;
-      const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-      const create = http.expectOne('/api/users');
-      const user = create.request.body;
-      create.error(new ProgressEvent('error'));
-      await expect(confirmation).rejects.toThrow();
-      return user;
-    };
-    const firstUser = await start(first);
-    await start(second);
-    const restart = firstValueFrom(service.sendRegistrationOtp(first));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([firstUser]);
-    http.expectOne('/api/auth/otp/send').flush({});
-    await expect(restart).resolves.toBeDefined();
-  });
+      supabaseMock.auth.signUp.mockResolvedValueOnce({
+        data: {
+          user: { id: 'dup-id', email: activeUser.email, identities: [] },
+          session: null,
+        },
+        error: null,
+      });
 
-  it('uses the same wallet id for simultaneous confirmations of one registration', async () => {
-    const registration = { name: 'Bia', email: 'bia@utfpr.edu.br', campus: 'Curitiba' };
-    const request = firstValueFrom(service.sendRegistrationOtp(registration));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    http.expectOne('/api/auth/otp/send').flush({});
-    const challenge = await request;
-    const first = firstValueFrom(service.confirmOtp(challenge.code));
-    const create = http.expectOne('/api/users');
-    const user = create.request.body;
-    create.flush(user);
-    const firstWallet = http.expectOne('/api/wallets');
-    const second = firstValueFrom(service.confirmOtp(challenge.code));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([user]);
-    http.expectOne(`/api/wallets?userId=${user.id}`).flush([]);
-    const secondWallet = http.expectOne('/api/wallets');
-    expect(firstWallet.request.body.id).toBeTruthy();
-    expect(secondWallet.request.body.id).toBe(firstWallet.request.body.id);
-    secondWallet.error(new ProgressEvent('error'));
-    await expect(second).rejects.toThrow();
-    firstWallet.flush(firstWallet.request.body);
-    await first;
-  });
+      await expect(
+        service.register({
+          name: 'Ana UTFPR',
+          email: activeUser.email,
+          campus: 'Curitiba',
+          password: 'Password1!',
+        }),
+      ).rejects.toThrow('Este e-mail já está cadastrado. Entre na sua conta.');
 
-  it.each(['SUSPENDED', 'BANNED'] as const)(
-    'does not authenticate a recovered %s account',
-    async (status) => {
-      const registration = { name: 'Bia', email: 'bia@utfpr.edu.br', campus: 'Curitiba' };
-      const request = firstValueFrom(service.sendRegistrationOtp(registration));
-      http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-      http.expectOne('/api/auth/otp/send').flush({});
-      const challenge = await request;
-      const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-      const create = http.expectOne('/api/users');
-      const user = create.request.body;
-      create.flush(user);
-      http.expectOne('/api/wallets').error(new ProgressEvent('error'));
-      await expect(confirmation).rejects.toThrow();
-      const retry = firstValueFrom(service.confirmOtp(challenge.code));
-      http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([{ ...user, status }]);
-      await expect(retry).rejects.toThrow(status === 'BANNED' ? 'banida' : 'suspensa');
       expect(service.session()).toBeNull();
-    },
-  );
+    });
 
-  it('does not trust role or status in a recovered user', async () => {
-    const registration = { name: 'Bia', email: 'bia@utfpr.edu.br', campus: 'Curitiba' };
-    localStorage.setItem('utfgo.auth.registration-recovery.bia%40utfpr.edu.br', JSON.stringify({ ...registration, id: 'old', role: 'ADMIN', status: 'BANNED' }));
-    const request = firstValueFrom(service.sendRegistrationOtp(registration));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    http.expectOne('/api/auth/otp/send').flush({});
-    const challenge = await request;
-    const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    const create = http.expectOne('/api/users');
-    expect(create.request.body).toMatchObject({ role: 'PASSENGER', status: 'ACTIVE' });
-    create.flush(create.request.body);
-    const wallet = http.expectOne('/api/wallets');
-    wallet.flush(wallet.request.body);
-    await confirmation;
+    it('translates unexpected Supabase or network errors during registration into Portuguese', async () => {
+      supabaseMock.auth.signUp.mockRejectedValue(new TypeError('Failed to fetch'));
+
+      await expect(
+        service.register({
+          name: 'Ana UTFPR',
+          email: activeUser.email,
+          campus: 'Curitiba',
+          password: 'Password1!',
+        }),
+      ).rejects.toThrow(
+        'Não foi possível concluir a autenticação. Verifique sua conexão e tente novamente.',
+      );
+
+      expect(service.session()).toBeNull();
+    });
+
+    it('keeps session null and throws friendly error if json-server sync fails on register', async () => {
+      supabaseMock.auth.signUp.mockResolvedValue({
+        data: {
+          user: { id: 'supa-user-err', email: 'erro@utfpr.edu.br' },
+          session: { access_token: 'jwt-err' },
+        },
+        error: null,
+      });
+
+      const registerPromise = service.register({
+        name: 'Erro UTFPR',
+        email: 'erro@utfpr.edu.br',
+        campus: 'Curitiba',
+        password: 'Password1!',
+      });
+
+      await flushMicrotasks();
+      http.expectOne('/api/users?email=erro%40utfpr.edu.br').flush([]);
+
+      await flushMicrotasks();
+      const createUser = http.expectOne('/api/users');
+      createUser.flush(createUser.request.body);
+
+      await flushMicrotasks();
+      http.expectOne('/api/wallets?userId=supa-user-err').flush([]);
+
+      await flushMicrotasks();
+      http.expectOne('/api/wallets').error(new ProgressEvent('error'));
+
+      await expect(registerPromise).rejects.toThrow(
+        'Não foi possível concluir a autenticação. Verifique sua conexão e tente novamente.',
+      );
+      expect(service.session()).toBeNull();
+    });
   });
 
-  it('creates a missing wallet during login after browser data is cleared', async () => {
-    const login = firstValueFrom(service.sendLoginOtp(activeUser.email));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    http.expectOne('/api/auth/otp/send').flush({});
-    const challenge = await login;
-    const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    http.expectOne('/api/wallets?userId=user-1').flush([]);
-    const wallet = http.expectOne('/api/wallets');
-    wallet.flush(wallet.request.body);
-    expect((await confirmation).wallet?.userId).toBe(activeUser.id);
-  });
+  describe('login()', () => {
+    it('validates institutional email and minimum password length before calling Supabase', async () => {
+      await expect(
+        service.login({ email: 'ana@gmail.com', password: 'Password1!' }),
+      ).rejects.toThrow('Informe um e-mail institucional da UTFPR.');
 
-  it('allows changed registration data when the previous user was not persisted', async () => {
-    const old = { id: 'old', name: 'Bia', email: 'bia@utfpr.edu.br', campus: 'Curitiba', role: 'ADMIN', status: 'BANNED' };
-    localStorage.setItem('utfgo.auth.registration-recovery.bia%40utfpr.edu.br', JSON.stringify(old));
-    const request = firstValueFrom(service.sendRegistrationOtp({ ...old, campus: 'Londrina' }));
-    http.expectOne('/api/users?email=bia%40utfpr.edu.br').flush([]);
-    http.expectOne('/api/auth/otp/send').flush({});
-    const challenge = await request;
-    const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-    const create = http.expectOne('/api/users');
-    expect(create.request.body).toMatchObject({ campus: 'Londrina', role: 'PASSENGER', status: 'ACTIVE' });
-    create.flush(create.request.body);
-    const wallet = http.expectOne('/api/wallets');
-    wallet.flush(wallet.request.body);
-    await confirmation;
-  });
+      await expect(
+        service.login({ email: activeUser.email, password: '' }),
+      ).rejects.toThrow('A senha deve ter pelo menos 8 caracteres.');
 
-  it('rejects an incomplete OTP without authenticating or creating a session', async () => {
-    const loginRequest = firstValueFrom(service.sendLoginOtp(activeUser.email));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    http.expectOne('/api/auth/otp/send').flush({ accepted: true });
-    await loginRequest;
+      await expect(
+        service.login({ email: activeUser.email, password: 'short' }),
+      ).rejects.toThrow('A senha deve ter pelo menos 8 caracteres.');
 
-    await expect(firstValueFrom(service.confirmOtp('12345'))).rejects.toThrow(
-      'O código deve ter 6 dígitos.',
-    );
-    expect(service.session()).toBeNull();
-    expect(localStorage.getItem('utfgo.auth.session')).toBeNull();
-  });
+      expect(supabaseMock.auth.signInWithPassword).not.toHaveBeenCalled();
+    });
 
-  it('rejects an incorrect OTP without authenticating or creating a session', async () => {
-    const loginRequest = firstValueFrom(service.sendLoginOtp(activeUser.email));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    const sendRequest = http.expectOne('/api/auth/otp/send');
-    sendRequest.flush({ accepted: true });
-    const challenge = await loginRequest;
+    it('authenticates an ACTIVE user via signInWithPassword and keeps access_token in session', async () => {
+      supabaseMock.auth.signInWithPassword.mockResolvedValue({
+        data: {
+          user: { id: activeUser.id, email: activeUser.email },
+          session: { access_token: 'jwt-login-token' },
+        },
+        error: null,
+      });
 
-    const invalidCode = challenge.code === '000000' ? '111111' : '000000';
-    await expect(firstValueFrom(service.confirmOtp(invalidCode))).rejects.toThrow(
-      'O código informado é inválido.',
-    );
-    expect(service.session()).toBeNull();
-    expect(localStorage.getItem('utfgo.auth.session')).toBeNull();
-  });
+      const loginPromise = service.login({
+        email: ' ANA@ALUNOS.UTFPR.EDU.BR ',
+        password: 'Password1!',
+      });
 
-  it('rejects an expired OTP without authenticating or creating a session', async () => {
-    const loginRequest = firstValueFrom(service.sendLoginOtp(activeUser.email));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    const sendRequest = http.expectOne('/api/auth/otp/send');
-    sendRequest.flush({ accepted: true });
-    const challenge = await loginRequest;
-    vi.spyOn(Date, 'now').mockReturnValue(new Date(challenge.expiresAt).getTime());
+      expect(supabaseMock.auth.signInWithPassword).toHaveBeenCalledWith({
+        email: 'ana@alunos.utfpr.edu.br',
+        password: 'Password1!',
+      });
 
-    await expect(firstValueFrom(service.confirmOtp(challenge.code))).rejects.toThrow(
-      'Este código expirou. Solicite um novo.',
-    );
-    expect(service.session()).toBeNull();
-    expect(localStorage.getItem('utfgo.auth.session')).toBeNull();
-  });
+      await flushMicrotasks();
+      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
 
-  it('restores a persisted session when the service is instantiated again', () => {
-    const session = {
-      user: activeUser,
-      token: 'token-restaurado',
-      wallet: {
-        id: 'wallet-1',
-        userId: 'user-1',
-        tokenBalance: 7,
-        penaltyPoints: 0,
-        updatedAt: '2026-10-02T00:00:00.000Z',
+      await flushMicrotasks();
+      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+
+      const session = await loginPromise;
+      expect(session).toEqual({
+        user: activeUser,
+        wallet: activeWallet,
+        token: 'jwt-login-token',
+      });
+      expect(service.session()).toEqual(session);
+    });
+
+    it('creates missing User and Wallet in json-server when logging in a Supabase-only user', async () => {
+      supabaseMock.auth.signInWithPassword.mockResolvedValue({
+        data: {
+          user: {
+            id: 'supa-only-1',
+            email: 'novo@utfpr.edu.br',
+            user_metadata: { name: 'Novo Usuário', campus: 'Londrina' },
+          },
+          session: { access_token: 'jwt-new-user' },
+        },
+        error: null,
+      });
+
+      const loginPromise = service.login({
+        email: 'novo@utfpr.edu.br',
+        password: 'Password1!',
+      });
+
+      await flushMicrotasks();
+      http.expectOne('/api/users?email=novo%40utfpr.edu.br').flush([]);
+
+      await flushMicrotasks();
+      const createUser = http.expectOne('/api/users');
+      expect(createUser.request.body).toMatchObject({
+        id: 'supa-only-1',
+        name: 'Novo Usuário',
+        email: 'novo@utfpr.edu.br',
+        campus: 'Londrina',
+        role: 'PASSENGER',
+        status: 'ACTIVE',
+      });
+      createUser.flush(createUser.request.body);
+
+      await flushMicrotasks();
+      http.expectOne('/api/wallets?userId=supa-only-1').flush([]);
+
+      await flushMicrotasks();
+      const createWallet = http.expectOne('/api/wallets');
+      createWallet.flush(createWallet.request.body);
+
+      const session = await loginPromise;
+      expect(session.user.id).toBe('supa-only-1');
+      expect(session.wallet?.tokenBalance).toBe(0);
+      expect(session.token).toBe('jwt-new-user');
+    });
+
+    it('translates invalid login credentials from Supabase into Portuguese', async () => {
+      supabaseMock.auth.signInWithPassword.mockResolvedValue({
+        data: { user: null, session: null },
+        error: { message: 'Invalid login credentials', status: 400 },
+      });
+
+      await expect(
+        service.login({ email: activeUser.email, password: 'WrongPassword1!' }),
+      ).rejects.toThrow('E-mail ou senha incorretos.');
+
+      expect(service.session()).toBeNull();
+    });
+
+    it('translates network or unexpected Supabase errors on login into Portuguese', async () => {
+      supabaseMock.auth.signInWithPassword.mockRejectedValue(new Error('Network down'));
+
+      await expect(
+        service.login({ email: activeUser.email, password: 'Password1!' }),
+      ).rejects.toThrow(
+        'Não foi possível concluir a autenticação. Verifique sua conexão e tente novamente.',
+      );
+
+      expect(service.session()).toBeNull();
+    });
+
+    it.each([
+      { status: 'SUSPENDED' as const, expectedMessage: 'Sua conta está suspensa.' },
+      { status: 'BANNED' as const, expectedMessage: 'Sua conta está banida.' },
+    ])(
+      'blocks $status account, calls signOut, clears session, and throws Portuguese message',
+      async ({ status, expectedMessage }) => {
+        supabaseMock.auth.signInWithPassword.mockResolvedValue({
+          data: {
+            user: { id: activeUser.id, email: activeUser.email },
+            session: { access_token: 'jwt-blocked' },
+          },
+          error: null,
+        });
+
+        const loginPromise = service.login({
+          email: activeUser.email,
+          password: 'Password1!',
+        });
+
+        await flushMicrotasks();
+        http
+          .expectOne('/api/users?email=ana%40alunos.utfpr.edu.br')
+          .flush([{ ...activeUser, status }]);
+
+        await expect(loginPromise).rejects.toThrow(expectedMessage);
+        expect(supabaseMock.auth.signOut).toHaveBeenCalledTimes(1);
+        expect(service.session()).toBeNull();
       },
-    };
-    localStorage.setItem('utfgo.auth.session', JSON.stringify(session));
-
-    TestBed.resetTestingModule();
-    TestBed.configureTestingModule({
-      providers: [AuthService, provideHttpClient(), provideHttpClientTesting()],
-    });
-
-    expect(TestBed.inject(AuthService).session()).toEqual(session);
-  });
-
-  it('rejects an old session without a wallet instead of displaying a fabricated balance', () => {
-    localStorage.setItem(
-      'utfgo.auth.session',
-      JSON.stringify({ user: activeUser, token: 'old-token' }),
     );
-    TestBed.resetTestingModule();
-    TestBed.configureTestingModule({
-      providers: [AuthService, provideHttpClient(), provideHttpClientTesting()],
+  });
+
+  describe('ensureSessionRestored() e onAuthStateChange', () => {
+    it('restores active session via getSession and syncs User and Wallet', async () => {
+      supabaseMock.auth.getSession.mockResolvedValue({
+        data: {
+          session: {
+            access_token: 'jwt-restored',
+            user: { id: activeUser.id, email: activeUser.email },
+          },
+        },
+        error: null,
+      });
+
+      const restorePromise = service.ensureSessionRestored();
+
+      await flushMicrotasks();
+      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+
+      await flushMicrotasks();
+      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+
+      const restored = await restorePromise;
+      expect(restored).toEqual({
+        user: activeUser,
+        wallet: activeWallet,
+        token: 'jwt-restored',
+      });
+      expect(service.session()).toEqual(restored);
+      expect(supabaseMock.auth.onAuthStateChange).toHaveBeenCalledTimes(1);
     });
-    expect(TestBed.inject(AuthService).session()).toBeNull();
-  });
 
-  it('ignores an invalid persisted session when the service is instantiated', () => {
-    localStorage.setItem('utfgo.auth.session', JSON.stringify({}));
+    it('returns null when there is no active Supabase session or when restoration fails', async () => {
+      supabaseMock.auth.getSession.mockResolvedValueOnce({
+        data: { session: null },
+        error: null,
+      });
 
-    TestBed.resetTestingModule();
-    TestBed.configureTestingModule({
-      providers: [AuthService, provideHttpClient(), provideHttpClientTesting()],
+      expect(await service.ensureSessionRestored()).toBeNull();
+      expect(service.session()).toBeNull();
+
+      supabaseMock.auth.getSession.mockRejectedValueOnce(new Error('Network error'));
+      expect(await service.ensureSessionRestored()).toBeNull();
+      expect(service.session()).toBeNull();
+      expect(supabaseMock.auth.onAuthStateChange).toHaveBeenCalledTimes(1);
     });
 
-    expect(TestBed.inject(AuthService).session()).toBeNull();
-  });
+    it('returns the active session without calling getSession again when already restored', async () => {
+      supabaseMock.auth.getSession.mockResolvedValueOnce({
+        data: {
+          session: {
+            access_token: 'jwt-once',
+            user: { id: activeUser.id, email: activeUser.email },
+          },
+        },
+        error: null,
+      });
 
-  it('invalidates a pending OTP when logging out', async () => {
-    const loginRequest = firstValueFrom(service.sendLoginOtp(activeUser.email));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    const sendRequest = http.expectOne('/api/auth/otp/send');
-    sendRequest.flush({ accepted: true });
-    const challenge = await loginRequest;
+      const firstPromise = service.ensureSessionRestored();
+      await flushMicrotasks();
+      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+      await flushMicrotasks();
+      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+      const first = await firstPromise;
 
-    service.logout();
+      const second = await service.ensureSessionRestored();
+      expect(second).toEqual(first);
+      expect(supabaseMock.auth.getSession).toHaveBeenCalledTimes(1);
+    });
 
-    const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-    expect(http.match('/api/users?email=ana%40alunos.utfpr.edu.br')).toHaveLength(0);
-    await expect(confirmation).rejects.toThrow('Solicite um código antes de confirmar.');
-    expect(service.session()).toBeNull();
-  });
+    it.each(['SUSPENDED', 'BANNED'] as const)(
+      'signs out and returns null when restored user is %s',
+      async (status) => {
+        supabaseMock.auth.getSession.mockResolvedValue({
+          data: {
+            session: {
+              access_token: 'jwt-restored',
+              user: { id: activeUser.id, email: activeUser.email },
+            },
+          },
+          error: null,
+        });
 
-  it('clears the session from memory and localStorage on logout', async () => {
-    const loginRequest = firstValueFrom(service.sendLoginOtp(activeUser.email));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    const sendRequest = http.expectOne('/api/auth/otp/send');
-    sendRequest.flush({ accepted: true });
-    const challenge = await loginRequest;
-    const confirmation = firstValueFrom(service.confirmOtp(challenge.code));
-    http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
-    http.expectOne('/api/wallets?userId=user-1').flush([
-      {
-        id: 'wallet-1',
-        userId: 'user-1',
-        tokenBalance: 0,
-        penaltyPoints: 0,
-        updatedAt: '2026-10-02T00:00:00.000Z',
+        const restorePromise = service.ensureSessionRestored();
+
+        await flushMicrotasks();
+        http
+          .expectOne('/api/users?email=ana%40alunos.utfpr.edu.br')
+          .flush([{ ...activeUser, status }]);
+
+        const restored = await restorePromise;
+        expect(restored).toBeNull();
+        expect(supabaseMock.auth.signOut).toHaveBeenCalledTimes(1);
+        expect(service.session()).toBeNull();
       },
-    ]);
-    await confirmation;
+    );
 
-    service.logout();
+    it('deduplicates concurrent calls to ensureSessionRestored', async () => {
+      let resolveGetSession!: (value: unknown) => void;
+      supabaseMock.auth.getSession.mockReturnValue(
+        new Promise((resolve) => {
+          resolveGetSession = resolve;
+        }),
+      );
 
-    expect(service.session()).toBeNull();
-    expect(localStorage.getItem('utfgo.auth.session')).toBeNull();
-  });
-});
+      const firstCall = service.ensureSessionRestored();
+      const secondCall = service.ensureSessionRestored();
 
-describe('AuthService — configuração institucional', () => {
-  it('uses the configured domains instead of the defaults', () => {
-    TestBed.configureTestingModule({
-      providers: [
-        provideHttpClient(),
-        { provide: INSTITUTIONAL_EMAIL_DOMAINS, useValue: ['Campus.Example'] },
-      ],
+      expect(supabaseMock.auth.getSession).toHaveBeenCalledTimes(1);
+      expect(supabaseMock.auth.onAuthStateChange).toHaveBeenCalledTimes(1);
+
+      resolveGetSession({
+        data: {
+          session: {
+            access_token: 'jwt-dedup',
+            user: { id: activeUser.id, email: activeUser.email },
+          },
+        },
+        error: null,
+      });
+
+      await flushMicrotasks();
+      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+
+      await flushMicrotasks();
+      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+
+      const [firstResult, secondResult] = await Promise.all([firstCall, secondCall]);
+      expect(firstResult).toEqual(secondResult);
+      expect(firstResult?.token).toBe('jwt-dedup');
     });
 
-    const service = TestBed.inject(AuthService);
-    expect(service.isInstitutionalEmail(' Ana@campus.example ')).toBe(true);
-    expect(service.isInstitutionalEmail('ana@utfpr.edu.br')).toBe(false);
-    expect(service.isInstitutionalEmail('ana@sub.campus.example')).toBe(false);
+    it('updates token on TOKEN_REFRESHED/SIGNED_IN, clears session on SIGNED_OUT, and unsubscribes on destroy', async () => {
+      supabaseMock.auth.getSession.mockResolvedValue({
+        data: {
+          session: {
+            access_token: 'jwt-initial',
+            user: { id: activeUser.id, email: activeUser.email },
+          },
+        },
+        error: null,
+      });
+
+      const restorePromise = service.ensureSessionRestored();
+      await flushMicrotasks();
+      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+      await flushMicrotasks();
+      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+      await restorePromise;
+
+      supabaseMock.emitAuthChange('TOKEN_REFRESHED', {
+        access_token: 'jwt-refreshed',
+        user: { id: activeUser.id, email: activeUser.email } as Session['user'],
+      });
+      expect(service.session()?.token).toBe('jwt-refreshed');
+
+      supabaseMock.emitAuthChange('SIGNED_IN', {
+        access_token: 'jwt-signed-in',
+        user: { id: activeUser.id, email: activeUser.email } as Session['user'],
+      });
+      expect(service.session()?.token).toBe('jwt-signed-in');
+
+      supabaseMock.emitAuthChange('SIGNED_OUT', null);
+      expect(service.session()).toBeNull();
+
+      TestBed.resetTestingModule();
+      expect(supabaseMock.unsubscribe).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('logout() e clearLocalSession()', () => {
+    async function authenticateForTest(): Promise<AuthSession> {
+      supabaseMock.auth.signInWithPassword.mockResolvedValue({
+        data: {
+          user: { id: activeUser.id, email: activeUser.email },
+          session: { access_token: 'jwt-active' },
+        },
+        error: null,
+      });
+
+      const loginPromise = service.login({
+        email: activeUser.email,
+        password: 'Password1!',
+      });
+      await flushMicrotasks();
+      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+      await flushMicrotasks();
+      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+      return loginPromise;
+    }
+
+    it('calls supabase.auth.signOut() and clears reactive session on logout', async () => {
+      await authenticateForTest();
+      expect(service.session()).not.toBeNull();
+
+      await service.logout();
+
+      expect(supabaseMock.auth.signOut).toHaveBeenCalledTimes(1);
+      expect(service.session()).toBeNull();
+    });
+
+    it('clears reactive session even when signOut fails', async () => {
+      await authenticateForTest();
+      supabaseMock.auth.signOut.mockRejectedValueOnce(new Error('Network error'));
+
+      await service.logout();
+
+      expect(service.session()).toBeNull();
+    });
+
+    it('clears local session without calling signOut via clearLocalSession()', async () => {
+      await authenticateForTest();
+
+      service.clearLocalSession();
+
+      expect(supabaseMock.auth.signOut).not.toHaveBeenCalled();
+      expect(service.session()).toBeNull();
+    });
   });
 });

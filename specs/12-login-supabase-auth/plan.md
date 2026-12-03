@@ -42,7 +42,7 @@
   - Teste primeiro (`password-strength.spec.ts` e `return-url.util.spec.ts`): valida as faixas `< 8` (insuficiente/não aceitável), `Fraca` (`>= 8` com um tipo), `Média` (`>= 8` com letras e números) e `Forte` (`> 8` com maiúscula, minúscula, número e símbolo), mensagens do que falta para fortalecer, e sanitização de `returnUrl` contra URLs externas (`https://...`, `//...`).
   - Arquivos previstos: `apps/web/package.json`, `apps/web/src/app/core/auth/supabase-client.token.ts`, `apps/web/src/app/core/models/auth.model.ts`, `apps/web/src/app/core/auth/password-strength.ts`, `apps/web/src/app/core/auth/password-strength.spec.ts`, `apps/web/src/app/core/auth/return-url.util.ts`, `apps/web/src/app/core/auth/return-url.util.spec.ts`
 
-- [ ] **Tarefa 2 — Migração do `AuthService` para Supabase Auth com sincronização `json-server` e restauração assíncrona**
+- [x] **Tarefa 2 — Migração do `AuthService` para Supabase Auth com sincronização `json-server` e restauração assíncrona**
   - Cobre: `CA1`, `CA2`, `CA3`, `CA4`, `CA5`, `CA14`
   - Teste primeiro (`auth.service.spec.ts` com mock de `SUPABASE_CLIENT` e `HttpTestingController`): prova `register()` (`signUp` + criação/sincronização de `User` e `Wallet`), `login()` (`signInWithPassword` + verificação de status `ACTIVE`/`SUSPENDED`/`BANNED`), `ensureSessionRestored()` via `getSession()` e `onAuthStateChange`, `logout()` via `signOut()`, e todas as mensagens de erro em português sem chamar a rede real.
   - Arquivos previstos: `apps/web/src/app/core/auth/auth.service.ts`, `apps/web/src/app/core/auth/auth.service.spec.ts`
