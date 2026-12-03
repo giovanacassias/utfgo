@@ -67,7 +67,7 @@
   - Teste primeiro (`wallet.model.spec.ts`, `wallet.service.spec.ts` e specs das páginas da carteira): prova que `WalletService` carrega carteira/pedidos e cria pedidos com o `user.id` da sessão ativa em `AuthService` (sem depender de `SIMULATED_USER_ID = 'user-1'`) e trata ausência de sessão autenticada com clareza.
   - Arquivos previstos: `apps/web/src/app/features/wallet/models/wallet.model.ts`, `apps/web/src/app/features/wallet/models/wallet.model.spec.ts`, `apps/web/src/app/features/wallet/services/wallet.service.ts`, `apps/web/src/app/features/wallet/services/wallet.service.spec.ts`, `apps/web/src/app/features/wallet/pages/*/*.spec.ts`
 
-- [ ] **Tarefa 7 — Compatibilidade do mock `apps/api/server.cjs` com Bearer JWT do Supabase nas rotas administrativas**
+- [x] **Tarefa 7 — Compatibilidade do mock `apps/api/server.cjs` com Bearer JWT do Supabase nas rotas administrativas**
   - Cobre: `CA13`, `CA14`
   - Teste primeiro (`apps/api/server.test.cjs`): prova que `POST /meeting-points` e `PATCH /meeting-points/:id` aceitam Bearer JWT cujo payload identifica um usuário `ADMIN` ativo no `db.json` (retornando `201`/`200`), rejeitam tokens ausentes/inválidos (`401`) e rejeitam usuários não administradores ou inativos (`403`).
   - Arquivos previstos: `apps/api/server.cjs`, `apps/api/server.test.cjs`

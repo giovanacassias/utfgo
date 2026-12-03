@@ -9,6 +9,14 @@ const admin = {
   id: 'admin-1', email: 'admin@alunos.utfpr.edu.br', role: 'ADMIN', status: 'ACTIVE',
 };
 
+function encodeBase64Url(value) {
+  return Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
+}
+
+function createJwt(payload, header = { alg: 'HS256', typ: 'JWT' }) {
+  return `${encodeBase64Url(header)}.${encodeBase64Url(payload)}.supabase-signature`;
+}
+
 async function signInAdmin(url, getCode) {
   const post = (path, body) => fetch(new URL(path, url), {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -186,6 +194,123 @@ test('the real seed exposes GET/POST/PATCH on /meeting-points', async () => {
     });
     assert.equal(patched.status, 200);
     assert.equal((await patched.json()).isActive, !points[0].isActive);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('meeting-points admin routes authorize active ADMIN Bearer JWT and reject invalid or unauthorized tokens', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'utfgo-jwt-points-'));
+  const db = join(dir, 'db.json');
+  const seed = JSON.parse(readFileSync(join(__dirname, 'db.json'), 'utf8'));
+  seed.users.push(
+    { id: 'driver-1', name: 'Condutor Ativo', email: 'condutor@alunos.utfpr.edu.br', role: 'DRIVER', status: 'ACTIVE' },
+    { id: 'admin-suspended', name: 'Admin Suspenso', email: 'admin-suspenso@alunos.utfpr.edu.br', role: 'ADMIN', status: 'SUSPENDED' },
+    { id: 'admin-banned', name: 'Admin Banido', email: 'admin-banido@alunos.utfpr.edu.br', role: 'ADMIN', status: 'BANNED' },
+  );
+  writeFileSync(db, JSON.stringify(seed));
+
+  const server = createServer(db).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/meeting-points`;
+  const existingPoint = seed['meeting-points'][0];
+
+  const postPoint = (name, authorization) => fetch(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(authorization !== undefined && { Authorization: authorization }),
+    },
+    body: JSON.stringify({
+      name,
+      address: 'Avenida Brasil, 500',
+      latitude: -25.43,
+      longitude: -49.27,
+    }),
+  });
+
+  const patchPoint = (isActive, authorization) => fetch(`${url}/${existingPoint.id}`, {
+    method: 'PATCH',
+    headers: {
+      'content-type': 'application/json',
+      ...(authorization !== undefined && { Authorization: authorization }),
+    },
+    body: JSON.stringify({ isActive }),
+  });
+
+  try {
+    const futureExp = Math.floor(Date.now() / 1000) + 3600;
+    const pastExp = Math.floor(Date.now() / 1000) - 60;
+
+    // GET permanece aberto sem Authorization
+    assert.equal((await fetch(url)).status, 200);
+    assert.equal((await fetch(`${url}/${existingPoint.id}`)).status, 200);
+
+    // 401 para ausência de token ou esquema inválido
+    for (const authHeader of [undefined, '', 'Basic dXNlcjpwYXNz', 'Bearer', 'Bearer a b']) {
+      assert.equal((await postPoint('Ponto Sem Token', authHeader)).status, 401);
+      assert.equal((await patchPoint(false, authHeader)).status, 401);
+    }
+
+    // 401 para tokens JWT malformados, payload inválido ou expirado
+    const header = encodeBase64Url({ alg: 'HS256', typ: 'JWT' });
+    const invalidTokens = [
+      'token-invalido',
+      `${header}.${encodeBase64Url({ email: admin.email })}`,
+      `${header}.${encodeBase64Url({ email: admin.email })}.sig.extra`,
+      `${header}.${encodeBase64Url({ email: admin.email })}.`,
+      `${header}.invalid+base64url.sig`,
+      `${header}.${encodeBase64Url('not-json')}.sig`,
+      `${header}.${encodeBase64Url(['array-payload'])}.sig`,
+      createJwt({ role: 'ADMIN' }),
+      createJwt({ email: admin.email, exp: 'invalid-exp' }),
+      createJwt({ email: admin.email, exp: pastExp }),
+    ];
+
+    for (const token of invalidTokens) {
+      assert.equal((await postPoint('Ponto Token Invalido', `Bearer ${token}`)).status, 401);
+      assert.equal((await patchPoint(false, `Bearer ${token}`)).status, 401);
+    }
+
+    // 403 para usuário inexistente, não administrador ou administrador inativo
+    const forbiddenPayloads = [
+      { sub: 'supabase-unknown', email: 'desconhecido@alunos.utfpr.edu.br', exp: futureExp },
+      { sub: 'supabase-passenger', email: 'ativo@alunos.utfpr.edu.br', exp: futureExp },
+      { sub: 'supabase-driver', email: 'condutor@alunos.utfpr.edu.br', exp: futureExp },
+      { sub: 'supabase-admin-susp', email: 'admin-suspenso@alunos.utfpr.edu.br', exp: futureExp },
+      { sub: 'supabase-admin-ban', email: 'admin-banido@alunos.utfpr.edu.br', exp: futureExp },
+    ];
+
+    for (const payload of forbiddenPayloads) {
+      const token = createJwt(payload);
+      assert.equal((await postPoint('Ponto Nao Autorizado', `Bearer ${token}`)).status, 403);
+      assert.equal((await patchPoint(false, `Bearer ${token}`)).status, 403);
+    }
+
+    // 201 e 200 para ADMIN ativo identificado via email no payload JWT do Supabase
+    const adminJwt = createJwt({
+      aud: 'authenticated',
+      sub: 'supabase-uuid-admin-1',
+      email: 'Admin@Alunos.UTFPR.edu.br',
+      exp: futureExp,
+    });
+    const createdByEmail = await postPoint('Ponto JWT Admin Email', `Bearer ${adminJwt}`);
+    assert.equal(createdByEmail.status, 201);
+    const createdPoint = await createdByEmail.json();
+    assert.equal(createdPoint.name, 'Ponto JWT Admin Email');
+
+    const patchedByEmail = await patchPoint(!existingPoint.isActive, `Bearer ${adminJwt}`);
+    assert.equal(patchedByEmail.status, 200);
+    assert.equal((await patchedByEmail.json()).isActive, !existingPoint.isActive);
+
+    // 201 e 200 para ADMIN ativo identificado via sub quando email não está presente (sem exp)
+    const adminSubJwt = createJwt({ sub: 'admin-1' });
+    const createdBySub = await postPoint('Ponto JWT Admin Sub', `Bearer ${adminSubJwt}`);
+    assert.equal(createdBySub.status, 201);
+    const patchedBySub = await patchPoint(existingPoint.isActive, `Bearer ${adminSubJwt}`);
+    assert.equal(patchedBySub.status, 200);
+    assert.equal((await patchedBySub.json()).isActive, existingPoint.isActive);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });
