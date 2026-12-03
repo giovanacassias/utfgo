@@ -1,18 +1,38 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { WALLET_API_URL } from '../../../app.config';
-import { Order, Payment, SIMULATED_USER_ID, User, Wallet } from '../models/wallet.model';
+import { AuthService } from '../../../core/auth/auth.service';
+import { AuthSession } from '../../../core/models/auth.model';
+import { Order, Payment, User, Wallet } from '../models/wallet.model';
 import { WalletService } from './wallet.service';
+
+const AUTH_USER_ID = 'user-42';
+
+function buildAuthSession(userId: string): AuthSession {
+  return {
+    token: 'jwt-token',
+    user: {
+      id: userId,
+      email: 'caio@alunos.utfpr.edu.br',
+      name: 'Caio',
+      campus: 'Curitiba',
+      role: 'PASSENGER',
+      status: 'ACTIVE',
+    },
+  };
+}
 
 describe('WalletService (part 1)', () => {
   const mockApiUrl = 'http://api.utfgo.test';
 
   let service: WalletService;
   let httpMock: HttpTestingController;
+  let session: ReturnType<typeof signal<AuthSession | null>>;
 
   const activeUser: User = {
-    id: SIMULATED_USER_ID,
+    id: AUTH_USER_ID,
     email: 'caio@alunos.utfpr.edu.br',
     name: 'Caio',
     role: 'PASSENGER',
@@ -22,7 +42,7 @@ describe('WalletService (part 1)', () => {
 
   const baseWallet: Wallet = {
     id: 'wallet-1',
-    userId: SIMULATED_USER_ID,
+    userId: AUTH_USER_ID,
     tokenBalance: 10,
     penaltyPoints: 0,
     updatedAt: '2026-10-10T14:26:00.000Z',
@@ -33,19 +53,22 @@ describe('WalletService (part 1)', () => {
     wallets: Wallet[] = [baseWallet],
     orders: Order[] = [],
     payments: Payment[] = [],
+    userId: string = user.id,
   ): void {
-    httpMock.expectOne(`${mockApiUrl}/users/${SIMULATED_USER_ID}`).flush(user);
-    httpMock.expectOne(`${mockApiUrl}/wallets?userId=${SIMULATED_USER_ID}`).flush(wallets);
-    httpMock.expectOne(`${mockApiUrl}/orders?userId=${SIMULATED_USER_ID}`).flush(orders);
+    httpMock.expectOne(`${mockApiUrl}/users/${userId}`).flush(user);
+    httpMock.expectOne(`${mockApiUrl}/wallets?userId=${userId}`).flush(wallets);
+    httpMock.expectOne(`${mockApiUrl}/orders?userId=${userId}`).flush(orders);
     httpMock.expectOne(`${mockApiUrl}/payments`).flush(payments);
   }
 
   beforeEach(() => {
+    session = signal<AuthSession | null>(buildAuthSession(AUTH_USER_ID));
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: WALLET_API_URL, useValue: mockApiUrl },
+        { provide: AuthService, useValue: { session: session.asReadonly() } },
       ],
     });
 
@@ -75,11 +98,11 @@ describe('WalletService (part 1)', () => {
   });
 
   describe('loadWalletData and statement assembly (CA1)', () => {
-    it('loads user-1, wallet, orders and payments sorted newest first and ignores other users payments', async () => {
+    it('loads authenticated user, wallet, orders and payments sorted newest first and ignores other users payments', async () => {
       const orders: Order[] = [
         {
           id: 'order-old',
-          userId: SIMULATED_USER_ID,
+          userId: AUTH_USER_ID,
           tokensCount: 5,
           amountCents: 1000,
           status: 'COMPLETED',
@@ -87,7 +110,7 @@ describe('WalletService (part 1)', () => {
         },
         {
           id: 'order-newest',
-          userId: SIMULATED_USER_ID,
+          userId: AUTH_USER_ID,
           tokensCount: 10,
           amountCents: 2000,
           status: 'PENDING',
@@ -95,7 +118,7 @@ describe('WalletService (part 1)', () => {
         },
         {
           id: 'order-mid',
-          userId: SIMULATED_USER_ID,
+          userId: AUTH_USER_ID,
           tokensCount: 1,
           amountCents: 200,
           status: 'CANCELLED',
@@ -203,7 +226,7 @@ describe('WalletService (part 1)', () => {
       const orders: Order[] = [
         {
           id: 'order-completed',
-          userId: SIMULATED_USER_ID,
+          userId: AUTH_USER_ID,
           tokensCount: 10,
           amountCents: 2000,
           status: 'COMPLETED',
@@ -211,7 +234,7 @@ describe('WalletService (part 1)', () => {
         },
         {
           id: 'order-pending',
-          userId: SIMULATED_USER_ID,
+          userId: AUTH_USER_ID,
           tokensCount: 5,
           amountCents: 1000,
           status: 'PENDING',
@@ -219,7 +242,7 @@ describe('WalletService (part 1)', () => {
         },
         {
           id: 'order-pending-failed',
-          userId: SIMULATED_USER_ID,
+          userId: AUTH_USER_ID,
           tokensCount: 20,
           amountCents: 4000,
           status: 'PENDING',
@@ -227,7 +250,7 @@ describe('WalletService (part 1)', () => {
         },
         {
           id: 'order-cancelled',
-          userId: SIMULATED_USER_ID,
+          userId: AUTH_USER_ID,
           tokensCount: 1,
           amountCents: 200,
           status: 'CANCELLED',
@@ -307,7 +330,7 @@ describe('WalletService (part 1)', () => {
       const suspendedUser: User = { ...activeUser, status: 'SUSPENDED' };
       const pendingOrder: Order = {
         id: 'order-pending',
-        userId: SIMULATED_USER_ID,
+        userId: AUTH_USER_ID,
         tokensCount: 5,
         amountCents: 1000,
         status: 'PENDING',
@@ -363,7 +386,7 @@ describe('WalletService (part 1)', () => {
     describe('new draft vs active Order (a new purchase never reuses an old Order)', () => {
       const oldOrder: Order = {
         id: 'order-old',
-        userId: SIMULATED_USER_ID,
+        userId: AUTH_USER_ID,
         tokensCount: 8,
         amountCents: 1600,
         status: 'PENDING',
@@ -450,7 +473,7 @@ describe('WalletService (part 1)', () => {
         url: `${mockApiUrl}/orders`,
       });
       expect(orderReq1.request.body).toEqual({
-        userId: SIMULATED_USER_ID,
+        userId: AUTH_USER_ID,
         tokensCount: 5,
         amountCents: 1000,
         status: 'PENDING',
@@ -459,7 +482,7 @@ describe('WalletService (part 1)', () => {
 
       const createdOrder1: Order = {
         id: 'order-101',
-        userId: SIMULATED_USER_ID,
+        userId: AUTH_USER_ID,
         tokensCount: 5,
         amountCents: 1000,
         status: 'PENDING',
@@ -514,7 +537,7 @@ describe('WalletService (part 1)', () => {
       });
       const createdOrder2: Order = {
         id: 'order-102',
-        userId: SIMULATED_USER_ID,
+        userId: AUTH_USER_ID,
         tokensCount: 8,
         amountCents: 1600,
         status: 'PENDING',
@@ -560,7 +583,7 @@ describe('WalletService (part 1)', () => {
     it('creates a new Payment for an existing PENDING orderId without duplicating Order', async () => {
       const pendingOrder: Order = {
         id: 'order-pending-1',
-        userId: SIMULATED_USER_ID,
+        userId: AUTH_USER_ID,
         tokensCount: 10,
         amountCents: 2000,
         status: 'PENDING',
@@ -638,7 +661,7 @@ describe('WalletService (part 1)', () => {
       const orders: Order[] = [
         {
           id: 'order-completed',
-          userId: SIMULATED_USER_ID,
+          userId: AUTH_USER_ID,
           tokensCount: 5,
           amountCents: 1000,
           status: 'COMPLETED',
@@ -646,7 +669,7 @@ describe('WalletService (part 1)', () => {
         },
         {
           id: 'order-cancelled',
-          userId: SIMULATED_USER_ID,
+          userId: AUTH_USER_ID,
           tokensCount: 5,
           amountCents: 1000,
           status: 'CANCELLED',
@@ -673,10 +696,10 @@ describe('WalletService (part 1)', () => {
 
       const loadPromise = service.loadWalletData();
       httpMock
-        .expectOne(`${mockApiUrl}/users/${SIMULATED_USER_ID}`)
+        .expectOne(`${mockApiUrl}/users/${AUTH_USER_ID}`)
         .error(new ProgressEvent('error'));
-      httpMock.expectOne(`${mockApiUrl}/wallets?userId=${SIMULATED_USER_ID}`);
-      httpMock.expectOne(`${mockApiUrl}/orders?userId=${SIMULATED_USER_ID}`);
+      httpMock.expectOne(`${mockApiUrl}/wallets?userId=${AUTH_USER_ID}`);
+      httpMock.expectOne(`${mockApiUrl}/orders?userId=${AUTH_USER_ID}`);
       httpMock.expectOne(`${mockApiUrl}/payments`);
 
       await loadPromise;
@@ -690,7 +713,7 @@ describe('WalletService (part 1)', () => {
     it('preserves wallet, draftTokensCount and activeOrderId when createOrderAndPayment fails', async () => {
       const existingOrder: Order = {
         id: 'order-existing',
-        userId: SIMULATED_USER_ID,
+        userId: AUTH_USER_ID,
         tokensCount: 5,
         amountCents: 1000,
         status: 'PENDING',
@@ -723,7 +746,7 @@ describe('WalletService (part 1)', () => {
     it('preserves selected state when createPaymentForOrder fails due to network outage', async () => {
       const pendingOrder: Order = {
         id: 'order-pending-1',
-        userId: SIMULATED_USER_ID,
+        userId: AUTH_USER_ID,
         tokensCount: 10,
         amountCents: 2000,
         status: 'PENDING',
@@ -756,7 +779,7 @@ describe('WalletService (part 1)', () => {
     it('preserves previously loaded state when a subsequent loadWalletData fails', async () => {
       const existingOrder: Order = {
         id: 'order-existing',
-        userId: SIMULATED_USER_ID,
+        userId: AUTH_USER_ID,
         tokensCount: 5,
         amountCents: 1000,
         status: 'PENDING',
@@ -771,11 +794,11 @@ describe('WalletService (part 1)', () => {
       service.selectActiveOrder('order-existing');
 
       const reloadPromise = service.loadWalletData();
-      httpMock.expectOne(`${mockApiUrl}/users/${SIMULATED_USER_ID}`).flush(activeUser);
+      httpMock.expectOne(`${mockApiUrl}/users/${AUTH_USER_ID}`).flush(activeUser);
       httpMock
-        .expectOne(`${mockApiUrl}/wallets?userId=${SIMULATED_USER_ID}`)
+        .expectOne(`${mockApiUrl}/wallets?userId=${AUTH_USER_ID}`)
         .flush({ message: 'Unavailable' }, { status: 503, statusText: 'Service Unavailable' });
-      httpMock.expectOne(`${mockApiUrl}/orders?userId=${SIMULATED_USER_ID}`);
+      httpMock.expectOne(`${mockApiUrl}/orders?userId=${AUTH_USER_ID}`);
       httpMock.expectOne(`${mockApiUrl}/payments`);
 
       await reloadPromise;
@@ -799,7 +822,7 @@ describe('WalletService (part 1)', () => {
       const createPromise = service.createOrderAndPayment(5, 'PIX');
       httpMock.expectOne({ method: 'POST', url: `${mockApiUrl}/orders` }).flush({
         id: 'order-temp',
-        userId: SIMULATED_USER_ID,
+        userId: AUTH_USER_ID,
         tokensCount: 5,
         amountCents: 1000,
         status: 'PENDING',
@@ -822,6 +845,116 @@ describe('WalletService (part 1)', () => {
       expect(service.payments()).toEqual([]);
     });
   });
+
+  describe('active AuthService session integration (CA12)', () => {
+    it('loads wallet and orders using the active session user.id when session switches', async () => {
+      const firstLoad = service.loadWalletData();
+      flushLoadWalletData(activeUser, [baseWallet], [], []);
+      await firstLoad;
+
+      const secondUserId = 'user-99';
+      const secondUser: User = {
+        ...activeUser,
+        id: secondUserId,
+        email: 'outra@alunos.utfpr.edu.br',
+        name: 'Outra Pessoa',
+      };
+      const secondWallet: Wallet = {
+        ...baseWallet,
+        id: 'wallet-99',
+        userId: secondUserId,
+        tokenBalance: 25,
+      };
+      session.set(buildAuthSession(secondUserId));
+
+      const secondLoad = service.loadWalletData();
+      flushLoadWalletData(secondUser, [secondWallet], [], [], secondUserId);
+      await secondLoad;
+
+      expect(service.user()).toEqual(secondUser);
+      expect(service.wallet()).toEqual(secondWallet);
+      expect(service.error()).toBeNull();
+    });
+
+    it('clears exposed wallet data and avoids invalid HTTP requests when session is null on loadWalletData', async () => {
+      const existingOrder: Order = {
+        id: 'order-existing',
+        userId: AUTH_USER_ID,
+        tokensCount: 5,
+        amountCents: 1000,
+        status: 'PENDING',
+        createdAt: '2026-11-18T09:00:00.000Z',
+      };
+      const existingPayment: Payment = {
+        id: 'pay-existing',
+        orderId: 'order-existing',
+        gatewayPaymentId: 'mp-pix-existing',
+        method: 'PIX',
+        amountCents: 1000,
+        status: 'PENDING',
+        paidAt: null,
+        createdAt: '2026-11-18T09:00:10.000Z',
+      };
+
+      const firstLoad = service.loadWalletData();
+      flushLoadWalletData(activeUser, [baseWallet], [existingOrder], [existingPayment]);
+      await firstLoad;
+      service.selectActiveOrder('order-existing');
+
+      session.set(null);
+
+      await service.loadWalletData();
+
+      httpMock.expectNone(() => true);
+      expect(service.loading()).toBe(false);
+      expect(service.error()).toBeTruthy();
+      expect(service.user()).toBeNull();
+      expect(service.wallet()).toBeNull();
+      expect(service.orders()).toEqual([]);
+      expect(service.payments()).toEqual([]);
+      expect(service.activeOrder()).toBeNull();
+      expect(service.activePayment()).toBeNull();
+    });
+
+    it('clears previous user data when reload fails after switching to a different authenticated user', async () => {
+      const firstLoad = service.loadWalletData();
+      flushLoadWalletData(activeUser, [baseWallet], [], []);
+      await firstLoad;
+
+      session.set(buildAuthSession('user-99'));
+      const reloadPromise = service.loadWalletData();
+      httpMock
+        .expectOne(`${mockApiUrl}/users/user-99`)
+        .flush({ message: 'Server error' }, { status: 500, statusText: 'Internal Server Error' });
+      httpMock.expectOne(`${mockApiUrl}/wallets?userId=user-99`);
+      httpMock.expectOne(`${mockApiUrl}/orders?userId=user-99`);
+      httpMock.expectOne(`${mockApiUrl}/payments`);
+      await reloadPromise;
+
+      expect(service.error()).toBeTruthy();
+      expect(service.user()).toBeNull();
+      expect(service.wallet()).toBeNull();
+      expect(service.orders()).toEqual([]);
+      expect(service.payments()).toEqual([]);
+    });
+
+    it('does not send HTTP requests, clears stale state and sets error when createOrderAndPayment runs without session', async () => {
+      const firstLoad = service.loadWalletData();
+      flushLoadWalletData(activeUser, [baseWallet], [], []);
+      await firstLoad;
+
+      session.set(null);
+      const created = await service.createOrderAndPayment(5, 'PIX');
+
+      expect(created).toBeNull();
+      httpMock.expectNone(() => true);
+      expect(service.error()).toBeTruthy();
+      expect(service.user()).toBeNull();
+      expect(service.wallet()).toBeNull();
+      expect(service.orders()).toEqual([]);
+      expect(service.payments()).toEqual([]);
+    });
+  });
 });
 
 describe('WalletService (part 2)', () => {
@@ -829,9 +962,10 @@ describe('WalletService (part 2)', () => {
 
   let service: WalletService;
   let httpMock: HttpTestingController;
+  let session: ReturnType<typeof signal<AuthSession | null>>;
 
   const activeUser: User = {
-    id: SIMULATED_USER_ID,
+    id: AUTH_USER_ID,
     email: 'caio@alunos.utfpr.edu.br',
     name: 'Caio',
     role: 'PASSENGER',
@@ -841,7 +975,7 @@ describe('WalletService (part 2)', () => {
 
   const baseWallet: Wallet = {
     id: 'wallet-1',
-    userId: SIMULATED_USER_ID,
+    userId: AUTH_USER_ID,
     tokenBalance: 10,
     penaltyPoints: 0,
     updatedAt: '2026-10-10T14:26:00.000Z',
@@ -849,7 +983,7 @@ describe('WalletService (part 2)', () => {
 
   const pendingOrder: Order = {
     id: 'order-1',
-    userId: SIMULATED_USER_ID,
+    userId: AUTH_USER_ID,
     tokensCount: 5,
     amountCents: 1000,
     status: 'PENDING',
@@ -879,9 +1013,9 @@ describe('WalletService (part 2)', () => {
     payments: Payment[] = [pendingPix],
   ): Promise<void> {
     const loadPromise = service.loadWalletData();
-    httpMock.expectOne(`${mockApiUrl}/users/${SIMULATED_USER_ID}`).flush(activeUser);
-    httpMock.expectOne(`${mockApiUrl}/wallets?userId=${SIMULATED_USER_ID}`).flush([baseWallet]);
-    httpMock.expectOne(`${mockApiUrl}/orders?userId=${SIMULATED_USER_ID}`).flush(orders);
+    httpMock.expectOne(`${mockApiUrl}/users/${AUTH_USER_ID}`).flush(activeUser);
+    httpMock.expectOne(`${mockApiUrl}/wallets?userId=${AUTH_USER_ID}`).flush([baseWallet]);
+    httpMock.expectOne(`${mockApiUrl}/orders?userId=${AUTH_USER_ID}`).flush(orders);
     httpMock.expectOne(`${mockApiUrl}/payments`).flush(payments);
     await loadPromise;
   }
@@ -921,11 +1055,13 @@ describe('WalletService (part 2)', () => {
   }
 
   beforeEach(() => {
+    session = signal<AuthSession | null>(buildAuthSession(AUTH_USER_ID));
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: WALLET_API_URL, useValue: mockApiUrl },
+        { provide: AuthService, useValue: { session: session.asReadonly() } },
       ],
     });
 
