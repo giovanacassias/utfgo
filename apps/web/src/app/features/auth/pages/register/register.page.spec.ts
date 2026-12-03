@@ -7,6 +7,8 @@ import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { routes } from '../../../../app.routes';
 import { AuthService } from '../../../../core/auth/auth.service';
+import { SUPABASE_CLIENT } from '../../../../core/auth/supabase-client.token';
+import { RoutePlaceholderPage } from '../route-placeholder/route-placeholder.page';
 
 describe('Register page', () => {
   let harness: RouterTestingHarness;
@@ -17,7 +19,8 @@ describe('Register page', () => {
     sendRegistrationOtp.mockReset();
     TestBed.configureTestingModule({
       providers: [
-        provideRouter(routes),
+        // TODO #12: remover na Tarefa 5 ao migrar LoginPage/RegisterPage
+        provideRouter([...routes, { path: 'validar-codigo', component: RoutePlaceholderPage }]),
         { provide: AuthService, useValue: { sendRegistrationOtp, isInstitutionalEmail } },
       ],
     });
@@ -101,7 +104,21 @@ describe('Register page', () => {
 describe('Register page with AuthService', () => {
   it('retains pending registration data after navigating to code validation', async () => {
     TestBed.configureTestingModule({
-      providers: [provideRouter(routes), provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        // TODO #12: remover na Tarefa 5 ao migrar LoginPage/RegisterPage
+        provideRouter([...routes, { path: 'validar-codigo', component: RoutePlaceholderPage }]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: SUPABASE_CLIENT,
+          useValue: {
+            auth: {
+              getSession: async () => ({ data: { session: null }, error: null }),
+              onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+            },
+          },
+        },
+      ],
     });
     const harness = await RouterTestingHarness.create('/criar-conta');
     const http = TestBed.inject(HttpTestingController);

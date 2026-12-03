@@ -8,6 +8,7 @@ import { vi } from 'vitest';
 import { routes } from '../../../../app.routes';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { OtpChallenge } from '../../../../core/models/auth.model';
+import { RoutePlaceholderPage } from '../route-placeholder/route-placeholder.page';
 
 const loginChallenge: OtpChallenge = {
   email: 'ana@alunos.utfpr.edu.br',
@@ -26,7 +27,8 @@ describe('Login page', () => {
     sendLoginOtp.mockReset();
     TestBed.configureTestingModule({
       providers: [
-        provideRouter(routes),
+        // TODO #12: remover na Tarefa 5 ao migrar LoginPage/RegisterPage
+        provideRouter([...routes, { path: 'validar-codigo', component: RoutePlaceholderPage }]),
         { provide: AuthService, useValue: { isInstitutionalEmail, sendLoginOtp } },
       ],
     });

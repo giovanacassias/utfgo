@@ -3,12 +3,26 @@ import { Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 
 import { appConfig } from '../../../../app.config';
+import { SUPABASE_CLIENT } from '../../../../core/auth/supabase-client.token';
 
 describe('Landing page', () => {
   let harness: RouterTestingHarness;
 
   beforeEach(async () => {
-    TestBed.configureTestingModule({ providers: appConfig.providers });
+    TestBed.configureTestingModule({
+      providers: [
+        ...appConfig.providers,
+        {
+          provide: SUPABASE_CLIENT,
+          useValue: {
+            auth: {
+              getSession: async () => ({ data: { session: null }, error: null }),
+              onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+            },
+          },
+        },
+      ],
+    });
     harness = await RouterTestingHarness.create('/');
     await harness.fixture.whenStable();
   });
