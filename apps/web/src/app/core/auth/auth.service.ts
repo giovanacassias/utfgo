@@ -1,14 +1,12 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { DestroyRef, Injectable, Injector, inject, signal } from '@angular/core';
 import { AuthError, SupabaseClient, User as SupabaseUser } from '@supabase/supabase-js';
-import { Observable, catchError, firstValueFrom, map, of, switchMap, throwError } from 'rxjs';
+import { Observable, firstValueFrom } from 'rxjs';
 
 import { API_URL } from '../api-url.token';
 import {
   AuthSession,
   LoginCredentials,
-  OtpChallenge,
-  OtpPurpose,
   RegistrationData,
   User,
   Wallet,
@@ -29,12 +27,6 @@ const BANNED_ACCOUNT_ERROR = 'Sua conta está banida.';
 const AUTH_NETWORK_ERROR =
   'Não foi possível concluir a autenticação. Verifique sua conexão e tente novamente.';
 
-// TODO #12: remover constantes/métodos legados de OTP nas Tarefas 4 e 5.
-const OTP_VALIDITY_MS = 10 * 60 * 1000;
-const LEGACY_NETWORK_ERROR =
-  'Não foi possível enviar o código. Verifique sua conexão e tente novamente.';
-const RECOVERY_STORAGE_KEY = 'utfgo.auth.registration-recovery';
-
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly http = inject(HttpClient);
@@ -49,10 +41,6 @@ export class AuthService {
   private authListenerRegistered = false;
   private restorePromise: Promise<AuthSession | null> | null = null;
 
-  // TODO #12: remover métodos legados de OTP nas Tarefas 4 e 5.
-  private readonly currentChallenge = signal<OtpChallenge | null>(null);
-  readonly pendingRegistration = signal<RegistrationData | null>(null);
-
   readonly session = this.sessionState.asReadonly();
 
   isInstitutionalEmail(email: string): boolean {
@@ -60,7 +48,7 @@ export class AuthService {
     return domain !== undefined && this.institutionalDomains.has(domain);
   }
 
-  async register(data: RegistrationData & { password: string }): Promise<AuthSession> {
+  async register(data: RegistrationData): Promise<AuthSession> {
     const name = data.name.trim();
     const normalizedEmail = this.normalizeEmail(data.email);
     const campus = data.campus.trim();
@@ -185,8 +173,6 @@ export class AuthService {
   }
 
   clearLocalSession(): void {
-    this.currentChallenge.set(null);
-    this.pendingRegistration.set(null);
     this.sessionState.set(null);
   }
 
@@ -383,239 +369,5 @@ export class AuthService {
   private normalizeEmail(email: string): string | null {
     const normalizedEmail = email.trim().toLowerCase();
     return this.isInstitutionalEmail(normalizedEmail) ? normalizedEmail : null;
-  }
-
-  // TODO #12: remover métodos legados de OTP nas Tarefas 4 e 5.
-  confirmOtp(code: string): Observable<AuthSession> {
-    const challenge = this.currentChallenge();
-    if (!challenge) {
-      return throwError(() => new Error('Solicite um código antes de confirmar.'));
-    }
-    if (code.length !== 6) {
-      return throwError(() => new Error('O código deve ter 6 dígitos.'));
-    }
-    if (Date.now() >= new Date(challenge.expiresAt).getTime()) {
-      return throwError(() => new Error('Este código expirou. Solicite um novo.'));
-    }
-    if (challenge.serverVerified) {
-      return this.http
-        .post<{ user: User; wallet: Wallet; token: string }>(`${this.apiUrl}/auth/otp/verify`, {
-          email: challenge.email,
-          code,
-        })
-        .pipe(
-          catchError((error: HttpErrorResponse) =>
-            throwError(
-              () =>
-                new Error(
-                  error.status === 401
-                    ? 'O código informado é inválido ou expirou.'
-                    : LEGACY_NETWORK_ERROR,
-                ),
-            ),
-          ),
-          switchMap(({ user, wallet, token }) => this.authenticateLegacy(user, wallet, false, token)),
-        );
-    }
-    if (code !== challenge.code) {
-      return throwError(() => new Error('O código informado é inválido.'));
-    }
-
-    if (challenge.purpose === 'LOGIN') {
-      return this.findUsersByEmailLegacy(challenge.email).pipe(
-        map((users) => this.requireLoginUserLegacy(users)),
-        switchMap((user) =>
-          this.http.get<Wallet[]>(`${this.apiUrl}/wallets?userId=${encodeURIComponent(user.id)}`).pipe(
-            catchError(() => throwError(() => new Error(LEGACY_NETWORK_ERROR))),
-            switchMap((wallets) =>
-              wallets[0]
-                ? this.authenticateLegacy(user, wallets[0])
-                : this.createWalletLegacy(user),
-            ),
-          ),
-        ),
-      );
-    }
-
-    const registration = this.pendingRegistration();
-    if (!registration) {
-      return throwError(() => new Error('Os dados do cadastro não estão mais disponíveis.'));
-    }
-
-    const newUser: User = {
-      name: registration.name,
-      email: registration.email,
-      campus: registration.campus,
-      id: crypto.randomUUID(),
-      role: 'PASSENGER',
-      status: 'ACTIVE',
-    };
-    localStorage.setItem(this.recoveryKey(newUser.email), JSON.stringify(newUser));
-    return this.createRegistrationUserLegacy(newUser);
-  }
-
-  // TODO #12: remover métodos legados de OTP nas Tarefas 4 e 5.
-  sendLoginOtp(email: string): Observable<OtpChallenge> {
-    const normalizedEmail = this.normalizeEmail(email);
-    if (!normalizedEmail) {
-      return throwError(() => new Error(INSTITUTIONAL_EMAIL_ERROR));
-    }
-
-    return this.findUsersByEmailLegacy(normalizedEmail).pipe(
-      map((users) => this.requireLoginUserLegacy(users)),
-      map((user) => this.createChallenge(user.email, 'LOGIN')),
-      switchMap((challenge) => this.sendChallenge(challenge)),
-    );
-  }
-
-  // TODO #12: remover métodos legados de OTP nas Tarefas 4 e 5.
-  sendRegistrationOtp(data: RegistrationData): Observable<OtpChallenge> {
-    const name = data.name.trim();
-    const normalizedEmail = this.normalizeEmail(data.email);
-    const campus = data.campus.trim();
-
-    if (!name) {
-      return throwError(() => new Error(NAME_REQUIRED_ERROR));
-    }
-    if (!normalizedEmail) {
-      return throwError(() => new Error(INSTITUTIONAL_EMAIL_ERROR));
-    }
-    if (!campus) {
-      return throwError(() => new Error(CAMPUS_REQUIRED_ERROR));
-    }
-
-    const registration: RegistrationData = {
-      name,
-      email: normalizedEmail,
-      campus,
-    };
-
-    return this.findUsersByEmailLegacy(registration.email).pipe(
-      map((users) => {
-        if (users.length > 0) {
-          throw new Error(DUPLICATE_EMAIL_ERROR);
-        }
-        this.pendingRegistration.set(registration);
-        return this.createChallenge(registration.email, 'REGISTRATION', registration);
-      }),
-      switchMap((challenge) => this.sendChallenge(challenge)),
-    );
-  }
-
-  // TODO #12: remover métodos legados de OTP nas Tarefas 4 e 5.
-  resendOtp(): Observable<OtpChallenge> {
-    const previousChallenge = this.currentChallenge();
-    if (!previousChallenge) {
-      return throwError(() => new Error('Solicite um código antes de reenviar.'));
-    }
-
-    const challenge = this.createChallenge(
-      previousChallenge.email,
-      previousChallenge.purpose,
-      previousChallenge.registration,
-      previousChallenge.code,
-    );
-    return this.sendChallenge(challenge);
-  }
-
-  private createRegistrationUserLegacy(userData: User): Observable<AuthSession> {
-    return this.http.post<User>(`${this.apiUrl}/users`, userData).pipe(
-      catchError(() => throwError(() => new Error(LEGACY_NETWORK_ERROR))),
-      switchMap((user) => this.createWalletLegacy(user)),
-    );
-  }
-
-  private createWalletLegacy(user: User): Observable<AuthSession> {
-    return this.http
-      .post<Wallet>(`${this.apiUrl}/wallets`, {
-        id: `wallet-${user.id}`,
-        userId: user.id,
-        tokenBalance: 0,
-        penaltyPoints: 0,
-        updatedAt: new Date().toISOString(),
-      })
-      .pipe(
-        catchError(() => throwError(() => new Error(LEGACY_NETWORK_ERROR))),
-        switchMap((wallet) => this.authenticateLegacy(user, wallet, true)),
-      );
-  }
-
-  private findUsersByEmailLegacy(email: string): Observable<User[]> {
-    return this.http
-      .get<User[]>(`${this.apiUrl}/users?email=${encodeURIComponent(email)}`)
-      .pipe(catchError(() => throwError(() => new Error(LEGACY_NETWORK_ERROR))));
-  }
-
-  private requireLoginUserLegacy(users: User[]): User {
-    const user = users[0];
-    if (!user) {
-      throw new Error('E-mail não cadastrado. Crie uma conta primeiro.');
-    }
-    if (user.status === 'SUSPENDED') {
-      throw new Error(SUSPENDED_ACCOUNT_ERROR);
-    }
-    if (user.status === 'BANNED') {
-      throw new Error(BANNED_ACCOUNT_ERROR);
-    }
-    return user;
-  }
-
-  private createChallenge(
-    email: string,
-    purpose: OtpPurpose,
-    registration?: RegistrationData,
-    previousCode?: string,
-  ): OtpChallenge {
-    let code = Math.floor(Math.random() * 1_000_000)
-      .toString()
-      .padStart(6, '0');
-    while (code === previousCode) {
-      code = Math.floor(Math.random() * 1_000_000)
-        .toString()
-        .padStart(6, '0');
-    }
-
-    return {
-      email,
-      code,
-      expiresAt: new Date(Date.now() + OTP_VALIDITY_MS).toISOString(),
-      purpose,
-      ...(registration ? { registration } : {}),
-    };
-  }
-
-  private sendChallenge(challenge: OtpChallenge): Observable<OtpChallenge> {
-    return this.http
-      .post<{ serverVerified: boolean } | null>(`${this.apiUrl}/auth/otp/send`, challenge)
-      .pipe(
-        map((response) => {
-          const issuedChallenge = response?.serverVerified
-            ? { ...challenge, serverVerified: true }
-            : challenge;
-          this.currentChallenge.set(issuedChallenge);
-          return issuedChallenge;
-        }),
-        catchError(() => throwError(() => new Error(LEGACY_NETWORK_ERROR))),
-      );
-  }
-
-  private authenticateLegacy(
-    user: User,
-    wallet: Wallet,
-    clearPendingRegistration = false,
-    token = `utfgo-session-${user.id}`,
-  ): Observable<AuthSession> {
-    const session: AuthSession = { user, wallet, token };
-    this.sessionState.set(session);
-    this.currentChallenge.set(null);
-    if (clearPendingRegistration) {
-      this.pendingRegistration.set(null);
-      localStorage.removeItem(this.recoveryKey(user.email));
-    }
-    return of(session);
-  }
-
-  private recoveryKey(email: string): string {
-    return `${RECOVERY_STORAGE_KEY}.${encodeURIComponent(email)}`;
   }
 }

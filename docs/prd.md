@@ -115,7 +115,7 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
   Como usuário, quero atualizar documentos vencidos, reativando a publicação (mas não uso) de caronas.
 - **US20 — Alterar Status do Usuário** · `S` · Status: `Draft`
   Como admin, quero suspender, banir ou reativar granularmente o acesso de infratores com motivo logado.
-- **US21 — Autenticação com Supabase Auth, Guard e Interceptor** · `M` · Status: `Ready`
+- **US21 — Autenticação com Supabase Auth, Guard e Interceptor** · `M` · Status: `Live`
   Como membro da comunidade acadêmica da UTFPR, quero criar conta, entrar com e-mail institucional e senha, manter minha sessão ao recarregar e sair pelo Supabase Auth, com proteção de rotas por guard e envio automático de JWT por interceptor, para usar minha identidade real em todo o aplicativo.
 
 **Como** [perfil], **eu quero** [ação] **para que** [objetivo].
