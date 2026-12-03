@@ -1,6 +1,6 @@
 ---
 issue: 12
-status: rascunho   # rascunho | aprovada
+status: aprovada   # rascunho | aprovada
 ---
 
 # Spec — US21: Autenticação com Supabase Auth, Guard e Interceptor
