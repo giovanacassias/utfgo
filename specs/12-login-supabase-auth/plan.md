@@ -47,7 +47,7 @@
   - Teste primeiro (`auth.service.spec.ts` com mock de `SUPABASE_CLIENT` e `HttpTestingController`): prova `register()` (`signUp` + criação/sincronização de `User` e `Wallet`), `login()` (`signInWithPassword` + verificação de status `ACTIVE`/`SUSPENDED`/`BANNED`), `ensureSessionRestored()` via `getSession()` e `onAuthStateChange`, `logout()` via `signOut()`, e todas as mensagens de erro em português sem chamar a rede real.
   - Arquivos previstos: `apps/web/src/app/core/auth/auth.service.ts`, `apps/web/src/app/core/auth/auth.service.spec.ts`
 
-- [ ] **Tarefa 3 — Interceptor funcional (`authInterceptor`), registro em `app.config.ts` e limpeza do `MeetingPointsService`**
+- [x] **Tarefa 3 — Interceptor funcional (`authInterceptor`), registro em `app.config.ts` e limpeza do `MeetingPointsService`**
   - Cobre: `CA9`, `CA10`, `CA11`, `CA14`
   - Teste primeiro (`auth.interceptor.spec.ts` e `meeting-points.service.spec.ts`): prova injeção de `Authorization: Bearer <access_token>` para `/api/...`, ausência do header em URLs externas (ex.: `https://viacep.com.br/...`), tratamento centralizado de `401` limpando a sessão local inválida e propagando o erro, e remoção da montagem manual do header em `MeetingPointsService`.
   - Arquivos previstos: `apps/web/src/app/core/auth/auth.interceptor.ts`, `apps/web/src/app/core/auth/auth.interceptor.spec.ts`, `apps/web/src/app/app.config.ts`, `apps/web/src/app/features/meeting-points/services/meeting-points.service.ts`, `apps/web/src/app/features/meeting-points/services/meeting-points.service.spec.ts`
