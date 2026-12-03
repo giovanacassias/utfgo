@@ -11,12 +11,21 @@ export interface User {
   status: UserStatus;
 }
 
+/** Credentials submitted when signing in with institutional email and password. */
+export interface LoginCredentials {
+  email: string;
+  password: string;
+}
+
 export interface RegistrationData {
   name: string;
   email: string;
   campus: string;
+  // TODO #12: tornar password obrigatório após migrar AuthService e testes legados na Tarefa 2.
+  password?: string;
 }
 
+// TODO #12: remover OtpPurpose e OtpChallenge após migrar AuthService e VerifyPinPage nas Tarefas 2 e 4.
 export type OtpPurpose = 'LOGIN' | 'REGISTRATION';
 
 export interface OtpChallenge {

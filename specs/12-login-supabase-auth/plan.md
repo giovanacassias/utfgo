@@ -37,7 +37,7 @@
 
 ## 2. Tarefas de Implementação (TDD)
 
-- [ ] **Tarefa 1 — Dependência `@supabase/supabase-js`, token `SUPABASE_CLIENT`, modelos e utilitários puros**
+- [x] **Tarefa 1 — Dependência `@supabase/supabase-js`, token `SUPABASE_CLIENT`, modelos e utilitários puros**
   - Cobre: `CA7`, `CA14`, `CA15`
   - Teste primeiro (`password-strength.spec.ts` e `return-url.util.spec.ts`): valida as faixas `< 8` (insuficiente/não aceitável), `Fraca` (`>= 8` com um tipo), `Média` (`>= 8` com letras e números) e `Forte` (`> 8` com maiúscula, minúscula, número e símbolo), mensagens do que falta para fortalecer, e sanitização de `returnUrl` contra URLs externas (`https://...`, `//...`).
   - Arquivos previstos: `apps/web/package.json`, `apps/web/src/app/core/auth/supabase-client.token.ts`, `apps/web/src/app/core/models/auth.model.ts`, `apps/web/src/app/core/auth/password-strength.ts`, `apps/web/src/app/core/auth/password-strength.spec.ts`, `apps/web/src/app/core/auth/return-url.util.ts`, `apps/web/src/app/core/auth/return-url.util.spec.ts`
