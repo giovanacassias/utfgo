@@ -1,0 +1,20 @@
+<Parecer de Código — Tarefa 5>
+**Veredito:** APROVADO
+
+## Apontamentos (bloqueiam)
+Nenhum.
+
+## Sugestões (não bloqueiam)
+- **`track hint` causa recriação de nó DOM e warning `NG0956`** — [password-strength-bar.component.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/components/password-strength-bar/password-strength-bar.component.ts#L57)
+  Como a mensagem de pendência muda a cada caractere digitado quando há menos de 8 caracteres (ex.: `"Adicione mais 5 caracteres..."`), `track hint` segue emitindo o warning `NG0956` no stderr do `npm test` (`password-strength-bar.component.spec.ts` e `register.page.spec.ts`). Trocar para `track $index` evita recriação desnecessária do `<li>`.
+- **Duplicação de bloco de senha com alternância de visibilidade, fallback de erro e validador de e-mail entre `/entrar` e `/criar-conta`** — [login.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/login/login.page.ts#L107-L172), [register.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/register/register.page.ts#L93-L160)
+  Ambas as páginas repetem o markup/SVG do botão de mostrar/ocultar senha, `AUTH_FALLBACK_ERROR` (equivalente a `AUTH_NETWORK_ERROR` em `AuthService`) e o validador inline de e-mail institucional. Caso surjam novas telas com senha (ex.: recuperação/redefinição de senha), vale extrair um componente compartilhado em `features/auth/components/` e um `ValidatorFn` reutilizável.
+- **Checagem redundante de comprimento mínimo na submissão de cadastro** — [register.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/register/register.page.ts#L250-L253), [register.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/register/register.page.ts#L286-L291)
+  O controle `password` já valida `Validators.required` e `Validators.minLength(8)`, enquanto `register()` verifica novamente `!evaluatePasswordStrength(this.form.controls.password.value).isAcceptable`. Unificar a regra em um único validador do `FormControl` evita divergência futura caso o critério mínimo mude.
+- **Comportamento de `hasSubmitted` após primeira tentativa em `/entrar`** — [login.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/login/login.page.ts#L251-L254)
+  `showPasswordError` avalia `this.hasSubmitted() && this.password.invalid`. Depois de uma tentativa com senha vazia, se o usuário digitar e apagar o campo antes de clicar em "Entrar" novamente, a mensagem `"Informe sua senha."` reaparece durante a digitação. É aceitável como feedback pós-submissão, mas se a intenção for mostrar apenas no clique de submit, basta reverter `hasSubmitted` ao editar o controle.
+
+## Observações fora do escopo deste diff
+- **Código legado de OTP ainda presente após migração das páginas** — [auth.service.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/core/auth/auth.service.ts#L32-L36), [auth.service.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/core/auth/auth.service.ts#L52-L54), [auth.service.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/core/auth/auth.service.ts#L388-L620), [auth.model.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/core/models/auth.model.ts#L24-L38): permanecem constantes, signals, tipos e métodos legados de OTP marcados com `TODO #12` (`confirmOtp`, `sendLoginOtp`, `sendRegistrationOtp`, `resendOtp`, `OtpChallenge`, `OtpPurpose`, `pendingRegistration`), candidatos à remoção em manutenção futura.
+- **Warning de `IntersectionObserver is not defined` em jsdom** — `apps/web/src/app/core/auth/auth.guard.spec.ts` e `apps/web/src/app/features/home/home.page.spec.ts` (observado no log de `npm test`): rotas com `@defer (on viewport)` disparam `ReferenceError: IntersectionObserver is not defined` no stderr por ausência de stub global no ambiente de testes.
+</Parecer de Código — Tarefa 5>

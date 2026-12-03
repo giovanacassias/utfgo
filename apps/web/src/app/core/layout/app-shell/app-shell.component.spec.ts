@@ -466,7 +466,14 @@ describe('AppShellComponent', () => {
     });
   });
 
-  it('logs out and navigates to the public login route', async () => {
+  it('CA4: awaits authService.logout() before navigating to the public login route', async () => {
+    let resolveLogout!: () => void;
+    logout.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        resolveLogout = resolve;
+      }),
+    );
+
     await harness.navigateByUrl('/inicio', AppShellComponent);
 
     const shell = harness.fixture.nativeElement as HTMLElement;
@@ -474,6 +481,12 @@ describe('AppShellComponent', () => {
     await harness.fixture.whenStable();
 
     expect(logout).toHaveBeenCalledOnce();
+    expect(router.url).toBe('/inicio');
+
+    resolveLogout();
+    await Promise.resolve();
+    await harness.fixture.whenStable();
+
     expect(router.url).toBe('/entrar');
   });
 });

@@ -1,5 +1,7 @@
 import { Routes } from '@angular/router';
 
+import { guestGuard } from '../../core/auth/auth.guard';
+
 export const AUTH_ROUTES: Routes = [
   {
     path: '',
@@ -10,18 +12,15 @@ export const AUTH_ROUTES: Routes = [
   },
   {
     path: 'entrar',
+    canActivate: [guestGuard],
     title: 'Entrar | UTFgo',
     loadComponent: () => import('./pages/login/login.page').then((module) => module.LoginPage),
   },
   {
     path: 'criar-conta',
+    canActivate: [guestGuard],
     title: 'Criar conta | UTFgo',
     loadComponent: () =>
       import('./pages/register/register.page').then((module) => module.RegisterPage),
-  },
-  {
-    path: 'validar-codigo',
-    loadComponent: () =>
-      import('./pages/verify-pin/verify-pin.page').then((module) => module.VerifyPinPage),
   },
 ];

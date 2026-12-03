@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { appConfig, WALLET_API_URL } from '../../../app.config';
 import { environment } from '../../../../environments/environment';
 import seedDb from '../../../../../../api/db.json';
+import * as walletModel from './wallet.model';
 import {
   buildPixCopyPasteCode,
   formatBrlFromCents,
@@ -11,7 +12,6 @@ import {
   MIN_TOKENS_PER_ORDER,
   Order,
   Payment,
-  SIMULATED_USER_ID,
   TOKEN_PACKAGES,
   TOKEN_UNIT_PRICE_CENTS,
   tokensToAmountCents,
@@ -22,12 +22,12 @@ import {
 
 describe('wallet.model', () => {
   describe('business constants (RN05/06)', () => {
-    it('defines fixed token unit price, quick packages, limits and simulated user', () => {
+    it('defines fixed token unit price, quick packages and order limits without SIMULATED_USER_ID', () => {
       expect(TOKEN_UNIT_PRICE_CENTS).toBe(200);
       expect(TOKEN_PACKAGES).toEqual([1, 5, 10, 20]);
       expect(MIN_TOKENS_PER_ORDER).toBe(1);
       expect(MAX_TOKENS_PER_ORDER).toBe(100);
-      expect(SIMULATED_USER_ID).toBe('user-1');
+      expect('SIMULATED_USER_ID' in walletModel).toBe(false);
     });
   });
 

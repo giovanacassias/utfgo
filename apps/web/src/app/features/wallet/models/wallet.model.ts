@@ -1,6 +1,3 @@
-// TODO #2: Replace simulated user ID with the authenticated user from AuthService (Issue #1).
-export const SIMULATED_USER_ID = 'user-1';
-
 export const TOKEN_UNIT_PRICE_CENTS = 200;
 export const TOKEN_PACKAGES = [1, 5, 10, 20] as const;
 export const MIN_TOKENS_PER_ORDER = 1;

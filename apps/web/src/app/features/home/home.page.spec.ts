@@ -36,11 +36,11 @@ describe('Meeting point navigation', () => {
     '/pontos-de-encontro',
     '/pontos-de-encontro/novo',
     '/pontos-de-encontro/point-42',
-  ])('redirects a visitor from %s to /entrar', async (path) => {
+  ])('redirects a visitor from %s to /entrar preserving returnUrl', async (path) => {
     const harness = await RouterTestingHarness.create();
     await harness.navigateByUrl(path);
 
-    expect(router.url).toBe('/entrar');
+    expect(router.url).toBe(`/entrar?returnUrl=${encodeURIComponent(path)}`);
   });
 
   it.each(['PASSENGER', 'DRIVER'] as const)('blocks management for %s', async (role) => {

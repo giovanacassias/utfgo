@@ -2,10 +2,38 @@ const { randomInt, randomUUID } = require('node:crypto');
 const { join } = require('node:path');
 const jsonServer = require('json-server');
 
+const BASE64URL_SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
+
 const normalize = (value) => typeof value === 'string'
   ? value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
     .replace(/\s+/g, ' ').replace(/\s*([,/—])\s*/g, '$1')
   : '';
+
+const normalizeEmail = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
+
+function decodeJwtPayload(token) {
+  if (typeof token !== 'string') return null;
+  const segments = token.split('.');
+  if (segments.length !== 3 || segments.some((segment) => !BASE64URL_SEGMENT_RE.test(segment))) {
+    return null;
+  }
+
+  try {
+    const decoded = Buffer.from(segments[1], 'base64url').toString('utf8');
+    const payload = JSON.parse(decoded);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return null;
+    }
+    if (payload.exp !== undefined) {
+      if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp * 1000 <= Date.now()) {
+        return null;
+      }
+    }
+    return payload;
+  } catch {
+    return null;
+  }
+}
 
 function createServer(databasePath = join(__dirname, 'db.json'), reportOtp = console.log) {
   const server = jsonServer.create();
@@ -17,17 +45,52 @@ function createServer(databasePath = join(__dirname, 'db.json'), reportOtp = con
 
   const adminChallenges = new Map();
   const adminSessions = new Map();
-  const activeAdmin = (email) => (router.db.get('users').value() ?? []).find(
-    (user) => user.email === email && user.role === 'ADMIN' && user.status === 'ACTIVE',
-  );
+  const findUserByEmail = (email) => {
+    const target = normalizeEmail(email);
+    if (!target) return undefined;
+    return (router.db.get('users').value() ?? []).find(
+      (user) => normalizeEmail(user.email) === target,
+    );
+  };
+  const findUserFromJwtPayload = (payload) => {
+    const email = normalizeEmail(payload.email);
+    if (email) {
+      return findUserByEmail(email);
+    }
+    const sub = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+    if (!sub) return undefined;
+    return (router.db.get('users').value() ?? []).find((user) => user.id === sub);
+  };
+  const activeAdmin = (email) => {
+    const user = findUserByEmail(email);
+    return user && user.role === 'ADMIN' && user.status === 'ACTIVE' ? user : undefined;
+  };
   const requireAdmin = (request, response, next) => {
-    const token = /^Bearer (\S+)$/.exec(request.get('Authorization') ?? '')?.[1];
-    const session = adminSessions.get(token);
-    if (!session || session.expiresAt <= Date.now()) {
-      adminSessions.delete(token);
+    const token = /^Bearer\s+(\S+)$/i.exec((request.get('Authorization') ?? '').trim())?.[1];
+    if (!token) {
       return meetingPointError(response, 401, 'Unauthorized', 'Entre com uma conta de administrador.');
     }
-    if (activeAdmin(session.email)?.id !== session.userId) {
+
+    const session = adminSessions.get(token);
+    if (session) {
+      if (session.expiresAt <= Date.now()) {
+        adminSessions.delete(token);
+        return meetingPointError(response, 401, 'Unauthorized', 'Entre com uma conta de administrador.');
+      }
+      if (activeAdmin(session.email)?.id !== session.userId) {
+        return meetingPointError(response, 403, 'Forbidden', 'A gestão é exclusiva de administradores.');
+      }
+      return next();
+    }
+
+    const payload = decodeJwtPayload(token);
+    const hasIdentity = payload && (normalizeEmail(payload.email) || (typeof payload.sub === 'string' && payload.sub.trim()));
+    if (!hasIdentity) {
+      return meetingPointError(response, 401, 'Unauthorized', 'Entre com uma conta de administrador.');
+    }
+
+    const user = findUserFromJwtPayload(payload);
+    if (!user || user.role !== 'ADMIN' || user.status !== 'ACTIVE') {
       return meetingPointError(response, 403, 'Forbidden', 'A gestão é exclusiva de administradores.');
     }
     return next();

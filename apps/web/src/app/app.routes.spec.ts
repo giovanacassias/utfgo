@@ -9,11 +9,12 @@ import { routes } from './app.routes';
 import { WALLET_API_URL } from './app.config';
 import { AuthService } from './core/auth/auth.service';
 import { AuthSession } from './core/models/auth.model';
+import { AUTH_ROUTES } from './features/auth/auth.routes';
 import { PlaceholderPage } from './features/home/placeholder.page';
 import { WALLET_ROUTES } from './features/wallet/wallet.routes';
 import { WalletOverviewPage } from './features/wallet/pages/wallet-overview/wallet-overview.page';
 
-describe('app routes: /cofrinho (wallet feature)', () => {
+describe('app routes', () => {
   const apiUrl = 'http://api.utfgo.test';
   const session = signal<AuthSession | null>(null);
   let harness: RouterTestingHarness;
@@ -60,7 +61,13 @@ describe('app routes: /cofrinho (wallet feature)', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: WALLET_API_URL, useValue: apiUrl },
-        { provide: AuthService, useValue: { session: session.asReadonly() } },
+        {
+          provide: AuthService,
+          useValue: {
+            session: session.asReadonly(),
+            ensureSessionRestored: async () => session(),
+          },
+        },
       ],
     });
     router = TestBed.inject(Router);
@@ -102,18 +109,59 @@ describe('app routes: /cofrinho (wallet feature)', () => {
     );
   });
 
-  it('keeps /cofrinho protected by authGuard', async () => {
+  it('keeps /cofrinho protected by authGuard with returnUrl', async () => {
     session.set(null);
     await harness.navigateByUrl('/cofrinho');
 
-    expect(router.url).toBe('/entrar');
+    expect(router.url).toBe('/entrar?returnUrl=%2Fcofrinho');
   });
 
-  it('keeps /inicio and the login untouched', async () => {
-    await harness.navigateByUrl('/inicio');
-    expect(router.url).toBe('/inicio');
+  it('CA6: allows anonymous access to /, /entrar and /criar-conta', async () => {
     session.set(null);
-    await harness.navigateByUrl('/entrar');
-    expect(router.url).toBe('/entrar');
+
+    for (const path of ['/', '/entrar', '/criar-conta']) {
+      await harness.navigateByUrl(path);
+      expect(router.url).toBe(path);
+    }
+  });
+
+  it.each([
+    '/inicio',
+    '/caronas',
+    '/cofrinho',
+    '/meu-historico',
+    '/meu-perfil',
+    '/pontos-de-encontro',
+  ])('CA6: redirects an anonymous visitor from %s to /entrar preserving returnUrl', async (path) => {
+    session.set(null);
+
+    await harness.navigateByUrl(path);
+
+    expect(router.url).toBe(`/entrar?returnUrl=${encodeURIComponent(path)}`);
+  });
+
+  it.each(['/entrar', '/criar-conta'])(
+    'CA7: redirects an already authenticated user from %s to /inicio',
+    async (path) => {
+      await harness.navigateByUrl(path);
+
+      expect(router.url).toBe('/inicio');
+    },
+  );
+
+  it.each(['PASSENGER', 'DRIVER'] as const)(
+    'CA8: blocks %s from /pontos-de-encontro and redirects to /inicio',
+    async (role) => {
+      session.update((current) => (current ? { ...current, user: { ...current.user, role } } : null));
+
+      await harness.navigateByUrl('/pontos-de-encontro');
+
+      expect(router.url).toBe('/inicio');
+    },
+  );
+
+  it('removes /validar-codigo from AUTH_ROUTES and router matching', async () => {
+    expect(AUTH_ROUTES.some((route) => route.path === 'validar-codigo')).toBe(false);
+    await expect(harness.navigateByUrl('/validar-codigo')).rejects.toThrow();
   });
 });

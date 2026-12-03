@@ -1,13 +1,18 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { vi } from 'vitest';
 
 import { WALLET_API_URL } from '../../../../app.config';
-import { Order, Payment, SIMULATED_USER_ID, User, Wallet } from '../../models/wallet.model';
+import { AuthService } from '../../../../core/auth/auth.service';
+import { AuthSession } from '../../../../core/models/auth.model';
+import { Order, Payment, User, Wallet } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
 import { PaymentMethodPage } from './payment-method.page';
+
+const AUTH_USER_ID = 'user-42';
 
 interface NodeProcess {
   cwd(): string;
@@ -27,7 +32,7 @@ const MSG_OFFLINE =
   'Não foi possível conectar ao servidor da carteira. Verifique sua conexão e tente novamente.';
 
 const activeUser: User = {
-  id: SIMULATED_USER_ID,
+  id: AUTH_USER_ID,
   email: 'caio@alunos.utfpr.edu.br',
   name: 'Caio',
   role: 'PASSENGER',
@@ -37,7 +42,7 @@ const activeUser: User = {
 
 const baseWallet: Wallet = {
   id: 'wallet-1',
-  userId: SIMULATED_USER_ID,
+  userId: AUTH_USER_ID,
   tokenBalance: 10,
   penaltyPoints: 0,
   updatedAt: '2026-10-10T14:26:00.000Z',
@@ -45,7 +50,7 @@ const baseWallet: Wallet = {
 
 const pendingOrder: Order = {
   id: 'order-9',
-  userId: SIMULATED_USER_ID,
+  userId: AUTH_USER_ID,
   tokensCount: 5,
   amountCents: 1000,
   status: 'PENDING',
@@ -60,12 +65,24 @@ describe('PaymentMethodPage', () => {
   let navigate: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    const session = signal<AuthSession | null>({
+      token: 'jwt-token',
+      user: {
+        id: AUTH_USER_ID,
+        name: 'Caio',
+        email: 'caio@alunos.utfpr.edu.br',
+        campus: 'Curitiba',
+        role: 'PASSENGER',
+        status: 'ACTIVE',
+      },
+    });
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: WALLET_API_URL, useValue: API },
+        { provide: AuthService, useValue: { session: session.asReadonly() } },
       ],
     });
     httpMock = TestBed.inject(HttpTestingController);
@@ -80,7 +97,7 @@ describe('PaymentMethodPage', () => {
   function flushLoad(options: { user?: User; orders?: Order[] } = {}): void {
     const url = (path: string) => (req: { method: string; url: string }) =>
       req.method === 'GET' && req.url === `${API}${path}`;
-    httpMock.expectOne(url(`/users/${SIMULATED_USER_ID}`)).flush(options.user ?? activeUser);
+    httpMock.expectOne(url(`/users/${AUTH_USER_ID}`)).flush(options.user ?? activeUser);
     httpMock.expectOne(url('/wallets')).flush([baseWallet]);
     httpMock.expectOne(url('/orders')).flush(options.orders ?? []);
     httpMock.expectOne(url('/payments')).flush([]);
@@ -123,7 +140,7 @@ describe('PaymentMethodPage', () => {
   async function flushCreation(tokensCount: number): Promise<void> {
     const order: Order = {
       id: 'order-new',
-      userId: SIMULATED_USER_ID,
+      userId: AUTH_USER_ID,
       tokensCount,
       amountCents: tokensCount * 200,
       status: 'PENDING',

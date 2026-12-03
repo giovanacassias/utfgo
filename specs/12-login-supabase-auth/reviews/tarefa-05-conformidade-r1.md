@@ -1,0 +1,16 @@
+<Parecer de Conformidade — Tarefa 5>
+**Veredito:** APROVADO
+
+## Critérios verificados
+| Critério (da spec) | Situação | Onde |
+| --- | --- | --- |
+| CA1 — Criação de conta (`/criar-conta` valida campos, chama `AuthService.register`, sincroniza `User`/`Wallet` e redireciona via `sanitizeReturnUrl`) | atendido | [register.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/register/register.page.ts#L226-L305), [register.page.spec.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/register/register.page.spec.ts#L181-L381) |
+| CA2 — Login com e-mail e senha (`/entrar` valida credenciais `>= 8`, chama `AuthService.login` e redireciona para `returnUrl` válido ou `/inicio`) | atendido | [login.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/login/login.page.ts#L219-L283), [login.page.spec.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/login/login.page.spec.ts#L159-L202) |
+| CA5 — Mensagens de erro em português (validação local exata e exibição de erros de autenticação/rede em `[role="alert"]`) | atendido | [login.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/login/login.page.ts#L15-L182), [register.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/register/register.page.ts#L17-L224), [login.page.spec.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/login/login.page.spec.ts#L114-L287), [register.page.spec.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/register/register.page.spec.ts#L146-L284) |
+| CA7 — Proteção contra redirecionamento aberto (`sanitizeReturnUrl` ignora `https://evil.com` e `//evil.com`) e redirecionamento de usuário já logado | atendido | [login.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/login/login.page.ts#L275-L276), [register.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/register/register.page.ts#L297-L298), [login.page.spec.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/login/login.page.spec.ts#L204-L229), [register.page.spec.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/register/register.page.spec.ts#L227-L251) |
+| CA15 — Senha com botão acessível mostrar/ocultar em `/entrar` e `/criar-conta`, remoção do aviso de PIN, barra dinâmica de força reativa (`< 8` bloqueia, `Fraca`/`Média`/`Forte` liberam e mostram pendências) apenas em `/criar-conta` | atendido | [password-strength-bar.component.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/components/password-strength-bar/password-strength-bar.component.ts#L31-L80), [password-strength-bar.component.spec.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/components/password-strength-bar/password-strength-bar.component.spec.ts#L36-L89), [login.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/login/login.page.ts#L107-L173), [register.page.ts](file:///home/daniel/Documents/utfgo/apps/web/src/app/features/auth/pages/register/register.page.ts#L93-L160) |
+| CA3, CA4, CA6, CA8, CA9–CA14 | fora desta tarefa | Cobertos nas Tarefas 1–4, 6 e 7 |
+
+## Apontamentos
+
+</Parecer de Conformidade — Tarefa 5>

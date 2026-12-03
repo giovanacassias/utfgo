@@ -1,54 +1,111 @@
-import { Location } from '@angular/common';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { Subject, throwError } from 'rxjs';
-import { vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { routes } from '../../../../app.routes';
 import { AuthService } from '../../../../core/auth/auth.service';
-import { OtpChallenge } from '../../../../core/models/auth.model';
+import { AuthSession } from '../../../../core/models/auth.model';
 
-const loginChallenge: OtpChallenge = {
-  email: 'ana@alunos.utfpr.edu.br',
-  code: '123456',
-  expiresAt: '2030-01-01T12:00:00.000Z',
-  purpose: 'LOGIN',
+const activeSession: AuthSession = {
+  token: 'supabase-jwt-token',
+  user: {
+    id: 'user-1',
+    name: 'Ana UTFPR',
+    email: 'ana@alunos.utfpr.edu.br',
+    campus: 'Curitiba',
+    role: 'PASSENGER',
+    status: 'ACTIVE',
+  },
 };
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 describe('Login page', () => {
   let harness: RouterTestingHarness;
+  const session = signal<AuthSession | null>(null);
   const isInstitutionalEmail = vi.fn<AuthService['isInstitutionalEmail']>();
-  const sendLoginOtp = vi.fn<AuthService['sendLoginOtp']>();
+  const login = vi.fn<AuthService['login']>();
 
   beforeEach(async () => {
-    isInstitutionalEmail.mockReset().mockReturnValue(true);
-    sendLoginOtp.mockReset();
+    session.set(null);
+    isInstitutionalEmail
+      .mockReset()
+      .mockImplementation((email: string) =>
+        /^[^@\s]+@(?:alunos\.utfpr\.edu\.br|utfpr\.edu\.br)$/i.test(email.trim()),
+      );
+    login.mockReset();
+
     TestBed.configureTestingModule({
       providers: [
         provideRouter(routes),
-        { provide: AuthService, useValue: { isInstitutionalEmail, sendLoginOtp } },
+        {
+          provide: AuthService,
+          useValue: {
+            session: session.asReadonly(),
+            ensureSessionRestored: async () => session(),
+            isInstitutionalEmail,
+            login,
+          },
+        },
       ],
     });
     harness = await RouterTestingHarness.create('/entrar');
     await harness.fixture.whenStable();
   });
 
-  it('provides a labeled institutional email field and a code submission button', () => {
+  it('provides labeled institutional email and password fields and a login button without PIN notice, strength bar, or 8-char hint', () => {
     const page = harness.routeNativeElement;
     const email = page?.querySelector<HTMLInputElement>('input[type="email"]');
+    const password = page?.querySelector<HTMLInputElement>('#login-password');
     const submit = page?.querySelector('button[type="submit"]');
 
     expect(email?.labels?.[0]?.textContent.trim()).toBe('E-mail institucional');
-    expect(submit?.textContent?.trim()).toBe('Enviar código de acesso');
+    expect(password?.labels?.[0]?.textContent.trim()).toBe('Senha');
+    expect(password?.type).toBe('password');
+    expect(password?.getAttribute('placeholder')).toBeNull();
+    expect(submit?.textContent?.trim()).toBe('Entrar');
+    expect(page?.textContent).not.toMatch(/código PIN de uso único/i);
+    expect(page?.textContent).not.toMatch(/sem campo de senha necessário/i);
+    expect(page?.textContent).not.toMatch(/8\s*caracteres/i);
+    expect(page?.textContent).not.toMatch(/mínimo/i);
+    expect(page?.querySelector('app-password-strength-bar')).toBeNull();
   });
 
-  it('provides an accessible back control and explains that login uses a one-time PIN', () => {
+  it('provides an accessible back control and toggles password visibility', async () => {
     const page = harness.routeNativeElement;
     const back = page?.querySelector('a[aria-label="Voltar"]');
+    const password = page?.querySelector<HTMLInputElement>('#login-password');
+    const toggle = page?.querySelector<HTMLButtonElement>('button[aria-label="Mostrar senha"]');
 
     expect(back?.getAttribute('href')).toBe('/');
-    expect(page?.querySelector('form')?.textContent).toMatch(/código PIN de uso único/i);
+    expect(toggle).not.toBeNull();
+    expect(toggle?.type).toBe('button');
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    expect(password?.type).toBe('password');
+
+    toggle?.click();
+    await harness.fixture.whenStable();
+
+    expect(password?.type).toBe('text');
+    expect(toggle?.getAttribute('aria-label')).toBe('Ocultar senha');
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+
+    toggle?.click();
+    await harness.fixture.whenStable();
+
+    expect(password?.type).toBe('password');
+    expect(toggle?.getAttribute('aria-label')).toBe('Mostrar senha');
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
   });
 
   it('limits the login form container to the theme small breakpoint', () => {
@@ -58,19 +115,15 @@ describe('Login page', () => {
   });
 
   it.each([
-    { kind: 'an empty address', value: '', institutional: true },
-    { kind: 'a malformed address', value: 'pessoa@@utfpr.edu.br', institutional: true },
-    { kind: 'an outside domain', value: 'pessoa@gmail.com', institutional: false },
-    {
-      kind: 'a similar outside domain',
-      value: 'pessoa@utfpr.edu.br.example',
-      institutional: false,
-    },
+    { kind: 'an empty address', value: '' },
+    { kind: 'a malformed address', value: 'pessoa@@utfpr.edu.br' },
+    { kind: 'an outside domain', value: 'pessoa@gmail.com' },
+    { kind: 'a similar outside domain', value: 'pessoa@utfpr.edu.br.example' },
   ])(
-    'blocks $kind and associates a validation message with the field',
-    async ({ value, institutional }) => {
-      isInstitutionalEmail.mockReturnValue(institutional);
+    'blocks $kind and associates the institutional email validation message',
+    async ({ value }) => {
       const email = fillEmail(value);
+      fillPassword('Senha123!');
       submitForm();
       await harness.fixture.whenStable();
 
@@ -80,114 +133,197 @@ describe('Login page', () => {
         : null;
 
       expect(email.getAttribute('aria-invalid')).toBe('true');
-      expect(description?.textContent).toMatch(/e-mail institucional da UTFPR/i);
-      expect(description?.textContent).not.toMatch(/(?:[\w-]+\.)+[a-z]{2,}\b/i);
-      expect(sendLoginOtp).not.toHaveBeenCalled();
+      expect(description?.textContent?.trim()).toBe('Informe um e-mail institucional da UTFPR.');
+      expect(login).not.toHaveBeenCalled();
       expect(TestBed.inject(Router).url).toBe('/entrar');
     },
   );
 
-  it.each([
-    { input: 'ana@campus.example', email: 'ana@campus.example' },
-    { input: 'ANA@UTFPR.EDU.BR', email: 'ana@utfpr.edu.br' },
-  ])(
-    'opens code verification with the confirmed email after a successful request for $input',
-    async ({ input, email }) => {
-      const router = TestBed.inject(Router);
-      const response = new Subject<OtpChallenge>();
-      sendLoginOtp.mockReturnValue(response);
-      fillEmail(input);
-      getSubmitButton().click();
-      await harness.fixture.whenStable();
+  it('does not show any password validation feedback before submitting', async () => {
+    const password = fillPassword('123');
+    password.dispatchEvent(new Event('blur', { bubbles: true }));
+    await harness.fixture.whenStable();
 
-      expect(sendLoginOtp).toHaveBeenCalledExactlyOnceWith(input);
-      expect(router.url).toBe('/entrar');
+    expect(password.getAttribute('aria-invalid')).toBe('false');
+    expect(password.getAttribute('aria-describedby')).toBeNull();
+    expect(harness.routeNativeElement?.querySelector('#login-password-error')).toBeNull();
 
-      response.next({ ...loginChallenge, email });
-      await waitForSubmission();
+    fillPassword('');
+    password.dispatchEvent(new Event('blur', { bubbles: true }));
+    await harness.fixture.whenStable();
 
-      expect(router.url).toBe('/validar-codigo');
-      expect(TestBed.inject(Location).getState()).toMatchObject({ email });
-    },
-  );
+    expect(password.getAttribute('aria-invalid')).toBe('false');
+    expect(password.getAttribute('aria-describedby')).toBeNull();
+    expect(harness.routeNativeElement?.querySelector('#login-password-error')).toBeNull();
+  });
 
-  it('disables repeat submissions while the OTP request is pending', async () => {
-    const response = new Subject<OtpChallenge>();
-    sendLoginOtp.mockReturnValue(response);
-    fillEmail(loginChallenge.email);
+  it('blocks an empty password on submit and associates the required password message', async () => {
+    fillEmail('ana@alunos.utfpr.edu.br');
+    const password = fillPassword('');
+    submitForm();
+    await harness.fixture.whenStable();
+
+    const descriptionId = password.getAttribute('aria-describedby');
+    const description = descriptionId
+      ? harness.routeNativeElement?.querySelector(`#${descriptionId}`)
+      : null;
+
+    expect(password.getAttribute('aria-invalid')).toBe('true');
+    expect(description?.textContent?.trim()).toBe('Informe sua senha.');
+    expect(harness.routeNativeElement?.textContent).not.toContain(
+      'A senha deve ter pelo menos 8 caracteres.',
+    );
+    expect(login).not.toHaveBeenCalled();
+    expect(TestBed.inject(Router).url).toBe('/entrar');
+  });
+
+  it('submits a short non-empty password to AuthService.login and shows invalid credentials message on rejection', async () => {
+    login.mockRejectedValue(new Error('E-mail ou senha incorretos.'));
+    fillEmail('ana@alunos.utfpr.edu.br');
+    const password = fillPassword('1234567');
+    getSubmitButton().click();
+    await waitForSubmission();
+
+    expect(login).toHaveBeenCalledExactlyOnceWith({
+      email: 'ana@alunos.utfpr.edu.br',
+      password: '1234567',
+    });
+    expect(password.getAttribute('aria-invalid')).toBe('false');
+    expect(harness.routeNativeElement?.querySelector('#login-password-error')).toBeNull();
+    expect(harness.routeNativeElement?.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
+      'E-mail ou senha incorretos.',
+    );
+    expect(TestBed.inject(Router).url).toBe('/entrar');
+  });
+
+  it('authenticates with AuthService.login, disables repeat submissions while pending, and redirects to /inicio by default', async () => {
+    const router = TestBed.inject(Router);
+    const deferred = createDeferred<AuthSession>();
+    login.mockReturnValue(deferred.promise);
+
+    fillEmail('ANA@UTFPR.EDU.BR');
+    fillPassword('Senha123!');
     const submit = getSubmitButton();
     submit.click();
     await harness.fixture.whenStable();
 
+    expect(login).toHaveBeenCalledExactlyOnceWith({
+      email: 'ANA@UTFPR.EDU.BR',
+      password: 'Senha123!',
+    });
     expect(submit.disabled).toBe(true);
-    expect(submit.textContent).toMatch(/enviando código/i);
+    expect(submit.textContent?.trim()).toBe('Entrando…');
+    expect(router.url).toBe('/entrar');
 
     submitForm();
-    expect(sendLoginOtp).toHaveBeenCalledTimes(1);
+    expect(login).toHaveBeenCalledTimes(1);
 
-    response.next(loginChallenge);
+    session.set(activeSession);
+    deferred.resolve(activeSession);
     await waitForSubmission();
+
+    expect(router.url).toBe('/inicio');
   });
 
-  it.each([
-    {
-      outcome: 'unregistered',
-      error: 'E-mail não cadastrado. Crie uma conta primeiro.',
-      message: /não cadastrado.*crie uma conta/i,
-    },
-    {
-      outcome: 'suspended',
-      error: 'Sua conta está suspensa.',
-      message: /conta está suspensa/i,
-    },
-    {
-      outcome: 'banned',
-      error: 'Sua conta está banida.',
-      message: /conta está banida/i,
-    },
-  ])('explains why a $outcome account cannot continue', async ({ error, message }) => {
-    sendLoginOtp.mockReturnValue(throwError(() => new Error(error)));
-    fillEmail(loginChallenge.email);
+  it('redirects to a valid relative internal returnUrl after login', async () => {
+    await harness.navigateByUrl('/entrar?returnUrl=%2Fmeu-perfil');
+    const router = TestBed.inject(Router);
+    login.mockImplementation(async () => {
+      session.set(activeSession);
+      return activeSession;
+    });
+
+    fillEmail('ana@alunos.utfpr.edu.br');
+    fillPassword('Senha123!');
     getSubmitButton().click();
     await waitForSubmission();
 
-    expect(harness.routeNativeElement?.querySelector('[role="alert"]')?.textContent).toMatch(
+    expect(router.url).toBe('/meu-perfil');
+  });
+
+  it.each(['https://evil.com', '//evil.com'])(
+    'CA7: ignores external returnUrl (%s) and redirects to /inicio',
+    async (maliciousReturnUrl) => {
+      await harness.navigateByUrl(`/entrar?returnUrl=${encodeURIComponent(maliciousReturnUrl)}`);
+      const router = TestBed.inject(Router);
+      login.mockImplementation(async () => {
+        session.set(activeSession);
+        return activeSession;
+      });
+
+      fillEmail('ana@alunos.utfpr.edu.br');
+      fillPassword('Senha123!');
+      getSubmitButton().click();
+      await waitForSubmission();
+
+      expect(router.url).toBe('/inicio');
+    },
+  );
+
+  it('CA7: redirects an already authenticated user visiting /entrar to /inicio', async () => {
+    await harness.navigateByUrl('/');
+    session.set(activeSession);
+    await harness.navigateByUrl('/entrar');
+
+    expect(TestBed.inject(Router).url).toBe('/inicio');
+  });
+
+  it.each([
+    { outcome: 'invalid credentials', message: 'E-mail ou senha incorretos.' },
+    { outcome: 'suspended', message: 'Sua conta está suspensa.' },
+    { outcome: 'banned', message: 'Sua conta está banida.' },
+    {
+      outcome: 'network failure',
+      message: 'Não foi possível concluir a autenticação. Verifique sua conexão e tente novamente.',
+    },
+  ])('displays the exact Portuguese error message on $outcome', async ({ message }) => {
+    login.mockRejectedValue(new Error(message));
+    fillEmail('ana@alunos.utfpr.edu.br');
+    fillPassword('Senha123!');
+    getSubmitButton().click();
+    await waitForSubmission();
+
+    expect(harness.routeNativeElement?.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
       message,
     );
     expect(TestBed.inject(Router).url).toBe('/entrar');
   });
 
-  it('reports a connection failure and retries with the same email', async () => {
-    sendLoginOtp.mockReturnValueOnce(
-      throwError(
-        () =>
-          new Error('Não foi possível enviar o código. Verifique sua conexão e tente novamente.'),
-      ),
+  it('retains inputs after failure, clears the alert on retry, and succeeds', async () => {
+    login.mockRejectedValueOnce(
+      new Error('Não foi possível concluir a autenticação. Verifique sua conexão e tente novamente.'),
     );
-    const email = fillEmail(loginChallenge.email);
+    const email = fillEmail('ana@alunos.utfpr.edu.br');
+    const password = fillPassword('Senha123!');
     const submit = getSubmitButton();
     submit.click();
     await waitForSubmission();
 
     const router = TestBed.inject(Router);
-    expect(harness.routeNativeElement?.querySelector('[role="alert"]')?.textContent).toMatch(
-      /verifique sua conexão e tente novamente/i,
+    expect(harness.routeNativeElement?.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
+      'Não foi possível concluir a autenticação. Verifique sua conexão e tente novamente.',
     );
-    expect(email.value).toBe(loginChallenge.email);
+    expect(email.value).toBe('ana@alunos.utfpr.edu.br');
+    expect(password.value).toBe('Senha123!');
     expect(submit.disabled).toBe(false);
     expect(router.url).toBe('/entrar');
 
-    const retryResponse = new Subject<OtpChallenge>();
-    sendLoginOtp.mockReturnValue(retryResponse);
+    const retryDeferred = createDeferred<AuthSession>();
+    login.mockReturnValueOnce(retryDeferred.promise);
     submit.click();
     await harness.fixture.whenStable();
 
     expect(harness.routeNativeElement?.querySelector('[role="alert"]')).toBeNull();
-    expect(sendLoginOtp).toHaveBeenNthCalledWith(2, loginChallenge.email);
-    retryResponse.next(loginChallenge);
+    expect(login).toHaveBeenNthCalledWith(2, {
+      email: 'ana@alunos.utfpr.edu.br',
+      password: 'Senha123!',
+    });
+
+    session.set(activeSession);
+    retryDeferred.resolve(activeSession);
     await waitForSubmission();
 
-    expect(router.url).toBe('/validar-codigo');
+    expect(router.url).toBe('/inicio');
   });
 
   function fillEmail(value: string): HTMLInputElement {
@@ -201,11 +337,21 @@ describe('Login page', () => {
     return email;
   }
 
+  function fillPassword(value: string): HTMLInputElement {
+    const password = harness.routeNativeElement?.querySelector<HTMLInputElement>('#login-password');
+    if (!password) {
+      throw new Error('Expected the password field');
+    }
+    password.value = value;
+    password.dispatchEvent(new Event('input', { bubbles: true }));
+    return password;
+  }
+
   function getSubmitButton(): HTMLButtonElement {
     const submit =
       harness.routeNativeElement?.querySelector<HTMLButtonElement>('button[type="submit"]');
     if (!submit) {
-      throw new Error('Expected the OTP submission button');
+      throw new Error('Expected the login submission button');
     }
     return submit;
   }
@@ -217,7 +363,6 @@ describe('Login page', () => {
   }
 
   async function waitForSubmission(): Promise<void> {
-    // A continuação do envio pode agendar uma navegação antes de whenStable().
     await Promise.resolve();
     await harness.fixture.whenStable();
   }

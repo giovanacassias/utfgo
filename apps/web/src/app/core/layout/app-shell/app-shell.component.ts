@@ -127,8 +127,8 @@ export class AppShellComponent {
     }
   }
 
-  logout(): void {
-    this.authService.logout();
-    void this.router.navigateByUrl('/entrar');
+  async logout(): Promise<void> {
+    await this.authService.logout();
+    await this.router.navigateByUrl('/entrar');
   }
 }

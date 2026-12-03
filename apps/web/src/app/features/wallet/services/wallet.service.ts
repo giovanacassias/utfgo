@@ -1,20 +1,23 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
-import { computed, inject, Injectable, signal } from '@angular/core';
+import { computed, effect, inject, Injectable, signal } from '@angular/core';
 import { firstValueFrom, forkJoin, map, switchMap } from 'rxjs';
 import { WALLET_API_URL } from '../../../app.config';
+import { AuthService } from '../../../core/auth/auth.service';
 import {
   MAX_TOKENS_PER_ORDER,
   MIN_TOKENS_PER_ORDER,
   Order,
   Payment,
   PaymentMethod,
-  SIMULATED_USER_ID,
   StatementFilter,
   tokensToAmountCents,
   User,
   Wallet,
   WalletTransaction,
 } from '../models/wallet.model';
+
+const UNAUTHENTICATED_ERROR =
+  'Sessão não autenticada. Entre na sua conta para acessar a carteira.';
 
 type CreateOrderPayload = Omit<Order, 'id'>;
 type CreatePaymentPayload = Omit<Payment, 'id'>;
@@ -48,10 +51,12 @@ function isValidTokensCount(tokensCount: number): boolean {
 @Injectable({ providedIn: 'root' })
 export class WalletService {
   private readonly http = inject(HttpClient);
-  // TODO #2: Replace json-server base URL and SIMULATED_USER_ID with NestJS API + AuthService (Issue #1).
+  private readonly authService = inject(AuthService);
+  // TODO #2: Replace json-server base URL with NestJS API once backend is ready.
   private readonly apiUrl = inject(WALLET_API_URL).replace(/\/+$/, '');
 
   private paymentSequence = 0;
+  private loadedUserId: string | null = null;
 
   private readonly _user = signal<User | null>(null);
   private readonly _wallet = signal<Wallet | null>(null);
@@ -73,6 +78,15 @@ export class WalletService {
   readonly activeOrderId = this._activeOrderId.asReadonly();
   readonly loading = this._loading.asReadonly();
   readonly error = this._error.asReadonly();
+
+  constructor() {
+    effect(() => {
+      const sessionUserId = this.getAuthenticatedUserId();
+      if (!sessionUserId || (this.loadedUserId !== null && this.loadedUserId !== sessionUserId)) {
+        this.clearWalletState();
+      }
+    });
+  }
 
   readonly isAccountBlocked = computed<boolean>(() => {
     const status = this._user()?.status;
@@ -201,27 +215,47 @@ export class WalletService {
     this._error.set(null);
   }
 
-  /** Loads simulated user, wallet, orders and payments from json-server without mutating state on error. */
+  /** Loads authenticated user, wallet, orders and payments from json-server without mutating state on error. */
   async loadWalletData(): Promise<void> {
+    const userId = this.requireAuthenticatedUserId();
+    if (!userId) {
+      this._loading.set(false);
+      return;
+    }
+
+    if (this.loadedUserId !== null && this.loadedUserId !== userId) {
+      this.clearWalletState();
+    }
+
     this._loading.set(true);
     this._error.set(null);
 
     try {
       // TODO #2: Replace json-server REST calls with NestJS wallet endpoints once backend is ready.
-      const userParams = new HttpParams().set('userId', SIMULATED_USER_ID);
+      const encodedUserId = encodeURIComponent(userId);
+      const userParams = new HttpParams().set('userId', userId);
       const [user, wallets, orders, payments] = await firstValueFrom(
         forkJoin([
-          this.http.get<User>(`${this.apiUrl}/users/${SIMULATED_USER_ID}`),
+          this.http.get<User>(`${this.apiUrl}/users/${encodedUserId}`),
           this.http.get<Wallet[]>(`${this.apiUrl}/wallets`, { params: userParams }),
           this.http.get<Order[]>(`${this.apiUrl}/orders`, { params: userParams }),
           this.http.get<Payment[]>(`${this.apiUrl}/payments`),
         ]),
       );
 
+      if (this.getAuthenticatedUserId() !== userId) {
+        this.clearWalletState();
+        if (!this.getAuthenticatedUserId()) {
+          this._error.set(UNAUTHENTICATED_ERROR);
+        }
+        return;
+      }
+
       const userOrderIds = new Set(orders.map((order) => order.id));
       const userPayments = payments.filter((payment) => userOrderIds.has(payment.orderId));
       const userWallet = wallets[0] ?? null;
 
+      this.loadedUserId = userId;
       this._user.set(user);
       this._wallet.set(userWallet);
       this._orders.set(orders);
@@ -231,6 +265,12 @@ export class WalletService {
         this._error.set('Carteira não encontrada para este usuário.');
       }
     } catch (err: unknown) {
+      if (!this.getAuthenticatedUserId()) {
+        this.clearWalletState();
+        this._error.set(UNAUTHENTICATED_ERROR);
+        return;
+      }
+
       this._error.set(
         this.formatNetworkError(
           err,
@@ -248,6 +288,11 @@ export class WalletService {
     method: PaymentMethod,
   ): Promise<WalletTransaction | null> {
     if (this._loading()) {
+      return null;
+    }
+
+    const userId = this.requireAuthenticatedUserId();
+    if (!userId) {
       return null;
     }
 
@@ -273,7 +318,7 @@ export class WalletService {
 
       // TODO #2: Replace direct json-server Order/Payment persistence with POST /payments/orders.
       const orderPayload: CreateOrderPayload = {
-        userId: SIMULATED_USER_ID,
+        userId,
         tokensCount,
         amountCents,
         status: 'PENDING',
@@ -318,6 +363,10 @@ export class WalletService {
   /** Creates a new PENDING Payment attempt for an existing PENDING Order without duplicating the Order. */
   async createPaymentForOrder(orderId: string, method: PaymentMethod): Promise<Payment | null> {
     if (this._loading()) {
+      return null;
+    }
+
+    if (!this.requireAuthenticatedUserId()) {
       return null;
     }
 
@@ -380,6 +429,10 @@ export class WalletService {
    */
   async confirmPayment(paymentId: string): Promise<boolean> {
     if (this._loading()) {
+      return false;
+    }
+
+    if (!this.requireAuthenticatedUserId()) {
       return false;
     }
 
@@ -473,6 +526,10 @@ export class WalletService {
       return false;
     }
 
+    if (!this.requireAuthenticatedUserId()) {
+      return false;
+    }
+
     const payment = this._payments().find((item) => item.id === paymentId);
     const order = payment ? this._orders().find((item) => item.id === payment.orderId) : undefined;
 
@@ -518,6 +575,10 @@ export class WalletService {
   /** Cancels a PENDING Order; a CANCELLED Order no longer accepts payment confirmation. */
   async cancelOrder(orderId: string): Promise<boolean> {
     if (this._loading()) {
+      return false;
+    }
+
+    if (!this.requireAuthenticatedUserId()) {
       return false;
     }
 
@@ -615,6 +676,31 @@ export class WalletService {
         : Math.random().toString(36).slice(2, 10);
 
     return `mp-${methodSlug}-${Date.now()}-${this.paymentSequence}-${randomSuffix}`;
+  }
+
+  private getAuthenticatedUserId(): string | null {
+    return this.authService.session()?.user?.id ?? null;
+  }
+
+  private requireAuthenticatedUserId(): string | null {
+    const userId = this.getAuthenticatedUserId();
+    if (!userId) {
+      this.clearWalletState();
+      this._error.set(UNAUTHENTICATED_ERROR);
+      return null;
+    }
+
+    return userId;
+  }
+
+  private clearWalletState(): void {
+    this.loadedUserId = null;
+    this._user.set(null);
+    this._wallet.set(null);
+    this._orders.set([]);
+    this._payments.set([]);
+    this._activeOrderId.set(null);
+    this._activePaymentId.set(null);
   }
 
   private formatNetworkError(err: unknown, fallbackMessage: string): string {

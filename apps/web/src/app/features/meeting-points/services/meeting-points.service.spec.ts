@@ -1,10 +1,13 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 import { appConfig, WALLET_API_URL } from '../../../app.config';
 import { API_URL } from '../../../core/api-url.token';
+import { AuthService } from '../../../core/auth/auth.service';
+import { AuthSession } from '../../../core/models/auth.model';
 import { CreateMeetingPointPayload, MeetingPoint } from '../models/meeting-point.model';
 import { MeetingPointsService } from './meeting-points.service';
 
@@ -334,6 +337,80 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
       expect(service.error()).toBe('Ponto bloqueado para alteração.');
       expect(service.points()).toEqual([activePoint]);
       expect(service.loading.toggle()).toBe(false);
+    });
+  });
+
+  describe('CA11 — Delegação do cabeçalho Authorization ao interceptor', () => {
+    const adminSession: AuthSession = {
+      user: {
+        id: 'admin-1',
+        name: 'Admin UTFPR',
+        email: 'admin@utfpr.edu.br',
+        campus: 'Curitiba',
+        role: 'ADMIN',
+        status: 'ACTIVE',
+      },
+      token: 'jwt-admin-token',
+    };
+
+    beforeEach(() => {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          { provide: API_URL, useValue: mockApiUrl },
+          {
+            provide: AuthService,
+            useValue: {
+              session: signal<AuthSession | null>(adminSession).asReadonly(),
+            },
+          },
+        ],
+      });
+
+      service = TestBed.inject(MeetingPointsService);
+      httpTesting = TestBed.inject(HttpTestingController);
+    });
+
+    it('does not manually attach Authorization header on createPoint or toggleStatus', async () => {
+      const createPromise = service.createPoint(newPointPayload);
+
+      const postReq = httpTesting.expectOne(`${mockApiUrl}/meeting-points`);
+      expect(postReq.request.method).toBe('POST');
+      expect(postReq.request.headers.has('Authorization')).toBe(false);
+      postReq.flush({
+        ...newPointPayload,
+        id: 'point-created',
+        createdAt: '2026-11-22T10:00:00.000Z',
+      });
+      await createPromise;
+
+      const togglePromise = service.toggleStatus('point-created');
+
+      const patchReq = httpTesting.expectOne(`${mockApiUrl}/meeting-points/point-created`);
+      expect(patchReq.request.method).toBe('PATCH');
+      expect(patchReq.request.headers.has('Authorization')).toBe(false);
+      patchReq.flush({
+        ...newPointPayload,
+        id: 'point-created',
+        isActive: false,
+        createdAt: '2026-11-22T10:00:00.000Z',
+      });
+      await togglePromise;
+    });
+
+    it('keeps clear admin feedback when the API responds with 401', async () => {
+      const createPromise = service.createPoint(newPointPayload);
+
+      httpTesting
+        .expectOne(`${mockApiUrl}/meeting-points`)
+        .flush({ message: 'Unauthorized' }, { status: 401, statusText: 'Unauthorized' });
+
+      expect(await createPromise).toBeNull();
+      expect(service.error()).toBe(
+        'Entre novamente com uma conta de administrador para gerenciar pontos de encontro.',
+      );
     });
   });
 });

@@ -11,21 +11,17 @@ export interface User {
   status: UserStatus;
 }
 
+/** Credentials submitted when signing in with institutional email and password. */
+export interface LoginCredentials {
+  email: string;
+  password: string;
+}
+
 export interface RegistrationData {
   name: string;
   email: string;
   campus: string;
-}
-
-export type OtpPurpose = 'LOGIN' | 'REGISTRATION';
-
-export interface OtpChallenge {
-  email: string;
-  code: string;
-  expiresAt: string;
-  purpose: OtpPurpose;
-  registration?: RegistrationData;
-  serverVerified?: boolean;
+  password: string;
 }
 
 export interface AuthSession {

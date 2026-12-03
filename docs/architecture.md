@@ -104,7 +104,7 @@
 └── apps/
     ├── api/                 # Mock json-server do MVP; backend real fica para evolução futura
     │   ├── db.json          # Seed local do mock (usuários e carteiras da US01; pedidos e pagamentos da US02)
-    │   ├── server.cjs       # Rota de OTP simulado + router json-server
+    │   ├── server.cjs       # Mock json-server + validação Bearer JWT nas rotas admin
     │   └── README.md
     └── web/                 # Frontend Angular 22 Standalone
         ├── .postcssrc.json  # Plugin oficial do Tailwind CSS v4
@@ -112,8 +112,8 @@
         ├── src/
         │   ├── app/
         │   │   ├── core/    # Services, guards, layout e modelos compartilhados
-        │   │   │   ├── auth/    # AuthService e testes do fluxo de autenticação
-        │   │   │   └── models/  # User, RegistrationData, OtpChallenge e AuthSession
+        │   │   │   ├── auth/    # AuthService (Supabase Auth), SUPABASE_CLIENT, authGuard/adminGuard/guestGuard, authInterceptor, password-strength e return-url.util
+        │   │   │   └── models/  # User, LoginCredentials, RegistrationData, AuthSession e Wallet
         │   │   ├── shared/  # Componentes reutilizáveis, pipes e diretivas
         │   │   └── features/# Módulos verticais por funcionalidade (lazy-loaded)
         │   │       ├── auth/
@@ -137,7 +137,7 @@
 - **Roteamento Modular:** O arquivo de rotas principal (`app.routes.ts`) apenas mapeia caminhos para as rotas das features com `loadChildren` ou `loadComponent`.
 - **Tema visual:** `apps/web/.postcssrc.json` habilita `@tailwindcss/postcss`; `apps/web/src/styles.css` importa Tailwind CSS v4 e declara a paleta, tipografia, espaçamento, raios e breakpoints semânticos no bloco `@theme`; templates usam as classes geradas por esses tokens.
 - **Mock local da US01:** `apps/api/server.cjs` serve `apps/api/db.json` na porta `3000`, garante unicidade de e-mail e criação idempotente de carteira no processo do mock; o proxy de desenvolvimento `apps/web/proxy.conf.json` remove o prefixo `/api` e encaminha as chamadas do frontend.
-- **Mock local da US04:** `GET /meeting-points` e `GET /meeting-points/:id` consultam os pontos oficiais. `POST /meeting-points` e `PATCH /meeting-points/:id` exigem uma sessão de administrador ativo emitida pelo mock. O código de login da conta de teste `admin@alunos.utfpr.edu.br` aparece no terminal do backend. A sessão administrativa expira em oito horas e é descartada quando o processo reinicia. O cadastro aplica unicidade por nome e endereço normalizados e valida os limites de latitude e longitude. A alteração de status atualiza apenas `isActive`.
+- **Mock local da US04:** `GET /meeting-points` e `GET /meeting-points/:id` consultam os pontos oficiais. `POST /meeting-points` e `PATCH /meeting-points/:id` aceitam `Authorization: Bearer <jwt>` emitido pelo Supabase Auth (decodificando o payload e validando um usuário `ADMIN` ativo em `db.json`), além de manter compatibilidade com sessões legadas do mock. O cadastro aplica unicidade por nome e endereço normalizados e valida os limites de latitude e longitude. A alteração de status atualiza apenas `isActive`.
 - **ViaCEP (US04):** o frontend consulta a API pública pelo CEP para preencher logradouro, bairro e cidade/UF. O administrador informa as coordenadas do embarque manualmente.
 
 ---
@@ -302,8 +302,9 @@ erDiagram
 | :------ | :--- | :---- | :--------------------------- | :- |
 | Auth | `POST /auth/otp/send`, `POST /auth/otp/verify` | `@Public()` | `AuthService`, `UsersService` | US01 |
 | Wallet / Payments | `POST /payments/orders`, `POST /payments/webhook` | `JwtAuthGuard` / `@Public()` | `PaymentsService`, `WalletService` | US02 |
+| Auth (Supabase Auth) | `/entrar`, `/criar-conta`, rotas protegidas e `/pontos-de-encontro` | `guestGuard`, `authGuard`, `adminGuard`, `authInterceptor` | `AuthService`, `SUPABASE_CLIENT`, `WalletService`, `MeetingPointsService` | US21 |
 
-No MVP com `json-server`, o mock implementa `POST /auth/otp/send` e a validação do código ocorre localmente no `AuthService` do frontend. `POST /auth/otp/verify` e os guards da tabela descrevem o contrato previsto para o backend futuro, não endpoints ou mecanismos já implementados pelo mock.
+Na US21, a autenticação foi migrada no frontend para o **Supabase Auth** (removendo `/validar-codigo` e o uso de `SIMULATED_USER_ID` na carteira), com envio automático de `Authorization: Bearer <access_token>` via `authInterceptor` apenas para a API interna. Os dados de domínio (`users`, `wallets`, `orders`, `payments`, `meeting-points`) permanecem temporariamente no `json-server` local (`apps/api/server.cjs`), que valida o payload do Bearer JWT nas rotas administrativas de pontos de encontro enquanto o backend NestJS e a migração para o PostgreSQL do Supabase não entram.
 
 ---
 
@@ -313,6 +314,7 @@ No MVP com `json-server`, o mock implementa `POST /auth/otp/send` e a validaçã
 | :--- | :----- | :---------- |
 | 2026-10-02 | 1.0.0 | Versão inicial completa produzida via `/utf-architecture` e aprovada pelo Arquiteto. |
 | 2026-11-30 | 1.1.0 | Inclusão do Supabase Auth, `@supabase/supabase-js`, estratégia de guard/interceptor e configuração de ambientes/segredos (`chore/supabase-auth`). |
+| 2026-12-03 | 1.2.0 | Conclusão da US21: Supabase Auth, guards assíncronos, `authInterceptor`, remoção de `SIMULATED_USER_ID` e validação Bearer JWT no mock local. |
 
 ---
 
