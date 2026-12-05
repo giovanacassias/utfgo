@@ -27,7 +27,7 @@ Esta história cobre a publicação, a lista **Minhas caronas** e a consulta de 
   - o mesmo condutor não pode ter outra carona `SCHEDULED` ou `IN_PROGRESS` com intervalo inferior a 30 minutos; exatamente 30 minutos é permitido. Caronas `COMPLETED`, `CANCELLED` ou `EXPIRED` não contam para esse bloqueio.
 - **Persistência:** a criação grava uma `Ride` no Supabase, com `driverId` correspondente à sessão autenticada e `status: SCHEDULED`. O cliente não pode escolher outro dono. `availableSeats` é calculado a partir das vagas totais e reservas ativas, não persistido como campo independente.
 - **Minhas caronas:** a lista pertence ao condutor autenticado e inclui todos os estados (`SCHEDULED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `EXPIRED`). Caronas agendadas/em andamento aparecem primeiro pela saída mais próxima; o histórico aparece depois, da saída mais recente para a mais antiga.
-- **Detalhes:** `/caronas/:id` carrega a carona por resolver antes de abrir a tela. Conforme a arquitetura, usuários autenticados podem consultar dados públicos de caronas disponíveis; o dono também pode consultar suas próprias caronas em qualquer estado. A tela não oferece edição nem cancelamento nesta história.
+- **Detalhes:** `/caronas/:id` carrega a carona por resolver antes de abrir a tela. Conforme a arquitetura, usuários autenticados podem consultar dados públicos de caronas disponíveis; o dono também pode consultar suas próprias caronas em qualquer estado. A leitura exige sessão autenticada. `availableSeats` é `totalSeats` menos a quantidade de reservas `CONFIRMED`; o cliente recebe somente essa contagem agregada, não os registros individuais de reservas. O agregado deve respeitar as mesmas regras de leitura da carona e não pode revelar informações de reservas a quem não tem permissão para vê-las. A tela não oferece edição nem cancelamento nesta história.
 - **Navegação:** `/caronas` mostra Minhas caronas; `/caronas/nova` abre o formulário; `/caronas/:id` abre os detalhes. Após publicar com sucesso, a pessoa volta para `/caronas` e recebe confirmação.
 - **Não encontrado:** uma carona inexistente ou que não possa ser consultada leva à página não encontrada. A rota coringa `**` também exibe essa página e fica por último em `app.routes.ts`. Há um caminho de volta para `/inicio`.
 - **Falha de rede:** a publicação não mostra sucesso falso; os dados preenchidos são preservados, uma mensagem compreensível é exibida e a pessoa pode tentar novamente. A lista permite nova tentativa de carregamento.
@@ -80,14 +80,14 @@ Esta história cobre a publicação, a lista **Minhas caronas** e a consulta de 
 - [ ] **CA9 — Falha ao publicar:** em erro de validação do servidor, rede ou Supabase, a interface não indica sucesso, preserva os valores preenchidos e informa uma ação de nova tentativa.
 - [ ] **CA10 — Leitura das próprias caronas:** `/caronas` consulta as caronas do condutor autenticado, incluindo todos os estados; nenhum dado privado de outro condutor aparece nessa lista.
 - [ ] **CA11 — Ordenação e estados da lista:** agendadas/em andamento aparecem primeiro pela saída mais próxima; concluídas/canceladas/expiradas aparecem depois, da mais recente para a mais antiga. Há estado vazio, carregamento, erro com nova tentativa e conteúdo identificável para cada estado.
-- [ ] **CA12 — Consulta de detalhes:** ao abrir `/caronas/:id`, um resolver busca os dados antes de ativar a tela. Campos derivados, como vagas disponíveis, são calculados conforme o modelo `Ride` da arquitetura.
+- [ ] **CA12 — Consulta de detalhes:** ao abrir `/caronas/:id`, um resolver busca os dados antes de ativar a tela. `availableSeats` é calculado como `totalSeats` menos a quantidade de reservas `CONFIRMED`, por uma leitura agregada autorizada no servidor; os registros individuais de reservas não são expostos.
 
 ### Rotas e página não encontrada
 
 - [ ] **CA13 — Carona inexistente ou não consultável:** se o resolver não encontrar uma carona (por exemplo, `/caronas/999999`), a navegação termina na página não encontrada, sem abrir detalhes vazios.
 - [ ] **CA14 — Falha ao resolver:** erro de rede/servidor é apresentado como erro recuperável, não como carona inexistente.
 - [ ] **CA15 — Rota coringa:** `/qualquer-coisa` apresenta a página não encontrada com caminho de volta para `/inicio`; a rota `**` fica por último em `app.routes.ts`.
-- [ ] **CA16 — Leitura protegida:** o resolver e a lista usam Supabase/PostgREST com a sessão autenticada; RLS limita a lista “Minhas caronas” ao dono e a leitura de outras caronas aos dados que a política pública autenticada permite.
+- [ ] **CA16 — Leitura protegida:** a lista, o resolver e o agregado de vagas usam Supabase/PostgREST com sessão autenticada; chamadas sem sessão não são enviadas. RLS limita a lista “Minhas caronas” ao dono e a leitura de caronas públicas aos dados permitidos pela policy. O agregado retorna somente a quantidade de reservas `CONFIRMED` e só para caronas que a pessoa autenticada pode consultar.
 
 ## 5. Fora de Escopo
 
