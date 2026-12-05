@@ -12,7 +12,7 @@ status: aprovada   # rascunho | aprovada
 
 ## 1. Contexto e Motivação
 
-Um condutor aprovado precisa publicar uma carona com sentido, horário de saída, número de vagas e ponto oficial de encontro. Depois de publicar, precisa consultar suas próprias caronas para acompanhar o que ofereceu. A rota `/caronas` ainda é um placeholder.
+Um condutor aprovado precisa publicar uma carona com sentido, horário de saída, número de vagas e ponto oficial de encontro. Depois de publicar, precisa consultar suas próprias caronas para acompanhar o que ofereceu. As rotas autenticadas `/caronas`, `/caronas/nova` e `/caronas/:id` entregam a lista, o formulário e os detalhes.
 
 Esta história cobre a publicação, a lista **Minhas caronas** e a consulta de detalhes. A busca pública de caronas e a reserva pelo passageiro pertencem à US06; edição de vagas e cancelamento pertencem, respectivamente, às US12 e US13.
 

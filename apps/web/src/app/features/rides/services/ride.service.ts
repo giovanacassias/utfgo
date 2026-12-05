@@ -1,0 +1,201 @@
+import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
+import { inject, Injectable } from '@angular/core';
+import { catchError, map, Observable, of, switchMap, throwError } from 'rxjs';
+
+import { AuthService } from '../../../core/auth/auth.service';
+import { SUPABASE_REST_URL } from '../../../core/supabase-rest-url.token';
+import {
+  DriverProfileStatus,
+  evaluateRideDriverEligibility,
+  RideDriverEligibilityIssue,
+} from '../models/ride-eligibility';
+import { CreateRideInput, Ride } from '../models/ride.model';
+
+interface SupabaseRideRow {
+  id: string;
+  driver_id: string;
+  meeting_point_id: string;
+  direction: Ride['direction'];
+  departure_time: string;
+  total_seats: number;
+  status: Ride['status'];
+}
+
+export interface RideDetails {
+  ride: Ride | null;
+  error: string | null;
+}
+
+interface SupabaseRideBookingCount {
+  ride_id: string;
+  confirmed_count: number;
+}
+
+interface SupabaseDriverProfileRow {
+  status: DriverProfileStatus;
+  cnh_number: string;
+  crlv_number: string;
+}
+
+const RIDE_COLUMNS = 'id,driver_id,meeting_point_id,direction,departure_time,total_seats,status';
+const RETURN_REPRESENTATION_HEADERS = new HttpHeaders({ Prefer: 'return=representation' });
+const LOAD_RIDE_ERROR = 'Não foi possível carregar os detalhes da carona.';
+
+/** Reads rides from Supabase; the authenticated session and RLS determine accessible rows. */
+@Injectable({ providedIn: 'root' })
+export class RideService {
+  private readonly http = inject(HttpClient);
+  private readonly authService = inject(AuthService);
+  private readonly restUrl = inject(SUPABASE_REST_URL).replace(/\/+$/, '');
+  private readonly ridesUrl = `${this.restUrl}/rides`;
+  private readonly bookingCountsUrl = `${this.restUrl}/rpc/get_confirmed_booking_counts`;
+
+  getDriverEligibility(): Observable<RideDriverEligibilityIssue[]> {
+    const session = this.authService.session();
+    if (!session) {
+      return throwError(() => this.unauthorizedError());
+    }
+
+    const profileUrl =
+      `${this.restUrl}/driver_profiles?user_id=eq.${encodeURIComponent(session.user.id)}` +
+      '&select=status,cnh_number,crlv_number&limit=1';
+
+    return this.http.get<SupabaseDriverProfileRow[]>(profileUrl).pipe(
+      map((rows) => {
+        const row = rows[0];
+        return evaluateRideDriverEligibility({
+          user: {
+            role: session.user.role,
+            status: session.user.status,
+          },
+          profile: row
+            ? {
+                status: row.status,
+                cnhNumber: row.cnh_number,
+                crlvNumber: row.crlv_number,
+              }
+            : null,
+        });
+      }),
+    );
+  }
+
+  createRide(input: CreateRideInput): Observable<Ride> {
+    const driverId = this.authService.session()?.user.id;
+    if (!driverId) {
+      return throwError(() => this.unauthorizedError());
+    }
+
+    return this.http
+      .post<SupabaseRideRow[]>(
+        `${this.ridesUrl}?select=${RIDE_COLUMNS}`,
+        {
+          driver_id: driverId,
+          meeting_point_id: input.meetingPointId,
+          direction: input.direction,
+          departure_time: input.departureTime,
+          total_seats: input.totalSeats,
+          status: 'SCHEDULED',
+        },
+        { headers: RETURN_REPRESENTATION_HEADERS },
+      )
+      .pipe(
+        map((rows) => {
+          const row = rows[0];
+          if (!row) {
+            throw new HttpErrorResponse({ status: 502, statusText: 'Missing Created Ride' });
+          }
+          return this.fromSupabase(row, 0);
+        }),
+      );
+  }
+
+  getMyRides(): Observable<Ride[]> {
+    const driverId = this.authService.session()?.user.id;
+    if (!driverId) {
+      return throwError(() => this.unauthorizedError());
+    }
+
+    const url = `${this.ridesUrl}?driver_id=eq.${encodeURIComponent(driverId)}&select=${RIDE_COLUMNS}`;
+    return this.http
+      .get<SupabaseRideRow[]>(url)
+      .pipe(switchMap((rows) => this.withAvailableSeats(rows)));
+  }
+
+  getRideById(id: string): Observable<Ride> {
+    if (!this.authService.session()) {
+      return throwError(() => this.unauthorizedError());
+    }
+
+    const url = `${this.ridesUrl}?id=eq.${encodeURIComponent(id)}&select=${RIDE_COLUMNS}&limit=1`;
+    return this.http.get<SupabaseRideRow[]>(url).pipe(
+      map((rows) => {
+        const row = rows[0];
+        if (!row) {
+          throw new HttpErrorResponse({ status: 404, statusText: 'Not Found' });
+        }
+        return row;
+      }),
+      switchMap((row) => this.withAvailableSeats([row])),
+      map(([ride]) => ride),
+    );
+  }
+
+  getRideDetails(id: string): Observable<RideDetails> {
+    return this.getRideById(id).pipe(
+      map((ride) => ({ ride, error: null })),
+      catchError((error: unknown) =>
+        of({
+          ride: null,
+          error:
+            error instanceof HttpErrorResponse && error.status === 404 ? null : LOAD_RIDE_ERROR,
+        }),
+      ),
+    );
+  }
+
+  private withAvailableSeats(rows: SupabaseRideRow[]): Observable<Ride[]> {
+    if (rows.length === 0) {
+      return of([]);
+    }
+
+    return this.http
+      .post<SupabaseRideBookingCount[]>(this.bookingCountsUrl, {
+        p_ride_ids: rows.map((row) => row.id),
+      })
+      .pipe(
+        map((counts) => {
+          const countByRideId = new Map(
+            counts.map(({ ride_id, confirmed_count }) => [ride_id, confirmed_count]),
+          );
+          return rows.map((row) => {
+            const confirmedCount = countByRideId.get(row.id);
+            if (confirmedCount === undefined) {
+              throw new HttpErrorResponse({ status: 403, statusText: 'Forbidden' });
+            }
+            if (!Number.isInteger(confirmedCount) || confirmedCount < 0) {
+              throw new HttpErrorResponse({ status: 502, statusText: 'Invalid Aggregate Response' });
+            }
+            return this.fromSupabase(row, confirmedCount);
+          });
+        }),
+      );
+  }
+
+  private fromSupabase(row: SupabaseRideRow, confirmedCount: number): Ride {
+    return {
+      id: row.id,
+      driverId: row.driver_id,
+      meetingPointId: row.meeting_point_id,
+      direction: row.direction,
+      departureTime: row.departure_time,
+      totalSeats: row.total_seats,
+      availableSeats: row.total_seats - confirmedCount,
+      status: row.status,
+    };
+  }
+
+  private unauthorizedError(): HttpErrorResponse {
+    return new HttpErrorResponse({ status: 401, statusText: 'Unauthorized' });
+  }
+}

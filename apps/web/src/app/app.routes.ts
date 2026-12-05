@@ -22,8 +22,8 @@ export const routes: Routes = [
       {
         path: 'caronas',
         data: { title: 'Caronas' },
-        loadComponent: () =>
-          import('./features/home/placeholder.page').then((module) => module.PlaceholderPage),
+        loadChildren: () =>
+          import('./features/rides/rides.routes').then((module) => module.RIDES_ROUTES),
       },
       {
         path: 'cofrinho',
@@ -51,5 +51,10 @@ export const routes: Routes = [
           import('./features/home/placeholder.page').then((module) => module.PlaceholderPage),
       },
     ],
+  },
+  {
+    path: '**',
+    loadComponent: () =>
+      import('./core/pages/not-found/not-found.page').then((module) => module.NotFoundPage),
   },
 ];

@@ -91,7 +91,7 @@ describe('authGuard and protected routing', () => {
   });
 
   it.each([
-    ['/caronas', 'Caronas'],
+    ['/caronas', 'Minhas caronas'],
     ['/cofrinho', 'Cofrinho'],
     ['/pontos-de-encontro', 'Pontos de encontro'],
     ['/meu-historico', 'Meu histórico'],

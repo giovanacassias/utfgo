@@ -88,7 +88,7 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 - **US04 — Gestão de Pontos de Encontro** · `S` · Status: `Live`
   Como administrador, quero cadastrar e desativar pontos (soft delete), para restringir caronas a locais válidos.
 - **US05 — Publicação de Carona** · `M` · Status: `Ready`
-  Como condutor, quero publicar carona (sentido, data, hora, vagas, ponto) com 1h30 de antecedência mínima.
+  Como condutor, quero publicar carona (sentido, data, hora, vagas, ponto) com 1h30 de antecedência mínima, consultar minhas caronas e abrir seus detalhes. O formulário exige perfil de condutor aprovado, vagas inteiras de 1 a 4 e ponto ativo; o servidor aplica as regras de autorização e intervalo mínimo. A lista inclui todos os estados, e os detalhes usam contagem agregada autorizada de reservas confirmadas sem expor reservas individuais. A implementação frontend está integrada; a aplicação das migrations no Supabase remoto permanece pendente.
 - **US06 — Busca e Reserva de Vaga** · `M` · Status: `Draft`
   Como passageiro, quero filtrar caronas e reter ficha para solicitar reserva, aguardando aceite (cancelamento livre e estorno integral enquanto pendente).
 - **US07 — Gestão da Carona e Presença** · `M` · Status: `Draft`
