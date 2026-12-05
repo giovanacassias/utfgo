@@ -53,13 +53,6 @@ export interface WalletTransaction {
   latestPayment: Payment | null;
 }
 
-export interface WalletDatabase {
-  users: User[];
-  wallets: Wallet[];
-  orders: Order[];
-  payments: Payment[];
-}
-
 const brlFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
   currency: 'BRL',

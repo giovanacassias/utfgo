@@ -6,7 +6,7 @@ import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 
 import { routes } from './app.routes';
-import { WALLET_API_URL } from './app.config';
+import { SUPABASE_REST_URL } from './core/supabase-rest-url.token';
 import { AuthService } from './core/auth/auth.service';
 import { AuthSession } from './core/models/auth.model';
 import { AUTH_ROUTES } from './features/auth/auth.routes';
@@ -15,32 +15,35 @@ import { WALLET_ROUTES } from './features/wallet/wallet.routes';
 import { WalletOverviewPage } from './features/wallet/pages/wallet-overview/wallet-overview.page';
 
 describe('app routes', () => {
-  const apiUrl = 'http://api.utfgo.test';
+  const restUrl = 'http://api.utfgo.test/rest/v1';
   const session = signal<AuthSession | null>(null);
   let harness: RouterTestingHarness;
   let router: Router;
   let httpMock: HttpTestingController;
 
   function flushWallet(): void {
-    httpMock.expectOne(`${apiUrl}/users/user-1`).flush({
+    httpMock.expectOne(
+      `${restUrl}/users?id=eq.user-1&select=id,email,name,role,status,created_at&limit=1`,
+    ).flush([{
       id: 'user-1',
       email: 'caio@alunos.utfpr.edu.br',
       name: 'Caio',
       role: 'PASSENGER',
       status: 'ACTIVE',
-      createdAt: '2026-10-01T10:00:00.000Z',
-    });
-    httpMock.expectOne(`${apiUrl}/wallets?userId=user-1`).flush([
-      {
-        id: 'wallet-1',
-        userId: 'user-1',
-        tokenBalance: 8,
-        penaltyPoints: 0,
-        updatedAt: '2026-10-10T14:26:00.000Z',
-      },
-    ]);
-    httpMock.expectOne(`${apiUrl}/orders?userId=user-1`).flush([]);
-    httpMock.expectOne(`${apiUrl}/payments`).flush([]);
+      created_at: '2026-10-01T10:00:00.000Z',
+    }]);
+    httpMock.expectOne(
+      `${restUrl}/wallets?user_id=eq.user-1&select=id,user_id,token_balance,penalty_points,updated_at&limit=1`,
+    ).flush([{
+      id: 'wallet-1',
+      user_id: 'user-1',
+      token_balance: 8,
+      penalty_points: 0,
+      updated_at: '2026-10-10T14:26:00.000Z',
+    }]);
+    httpMock.expectOne(
+      `${restUrl}/orders?user_id=eq.user-1&select=id,user_id,tokens_count,amount_cents,status,created_at`,
+    ).flush([]);
   }
 
   beforeEach(async () => {
@@ -60,7 +63,7 @@ describe('app routes', () => {
         provideRouter(routes),
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: WALLET_API_URL, useValue: apiUrl },
+        { provide: SUPABASE_REST_URL, useValue: restUrl },
         {
           provide: AuthService,
           useValue: {

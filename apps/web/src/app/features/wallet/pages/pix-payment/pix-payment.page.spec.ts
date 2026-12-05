@@ -1,25 +1,16 @@
 import { provideHttpClient } from '@angular/common/http';
-import {
-  HttpTestingController,
-  provideHttpClientTesting,
-  TestRequest,
-} from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { vi } from 'vitest';
 
-import { WALLET_API_URL } from '../../../../app.config';
+import { SUPABASE_REST_URL } from '../../../../core/supabase-rest-url.token';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { AuthSession } from '../../../../core/models/auth.model';
-import {
-  buildPixCopyPasteCode,
-  Order,
-  Payment,
-  User,
-  Wallet,
-} from '../../models/wallet.model';
+import { buildPixCopyPasteCode, Order, Payment, User, Wallet } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
+import { flushWalletLoad } from '../../testing/wallet-test-helpers';
 import { PixPaymentPage } from './pix-payment.page';
 
 const AUTH_USER_ID = 'user-42';
@@ -37,9 +28,9 @@ function publicFileExists(src: string): boolean {
   return [`${cwd}/public/${src}`, `${cwd}/apps/web/public/${src}`].some((path) => existsSync(path));
 }
 
-const API = 'http://api.utfgo.test';
-const MSG_OFFLINE =
-  'Não foi possível conectar ao servidor da carteira. Verifique sua conexão e tente novamente.';
+const API = 'http://api.utfgo.test/rest/v1';
+const MSG_PAYMENT_UNAVAILABLE =
+  'As opera\u00e7\u00f5es de pagamento n\u00e3o est\u00e3o dispon\u00edveis nesta etapa.';
 const MSG_COPY_FAIL = 'Não foi possível copiar. Selecione o código e copie manualmente.';
 
 const activeUser: User = {
@@ -110,7 +101,7 @@ describe('PixPaymentPage', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: WALLET_API_URL, useValue: API },
+        { provide: SUPABASE_REST_URL, useValue: API },
         { provide: AuthService, useValue: { session: session.asReadonly() } },
       ],
     });
@@ -144,21 +135,20 @@ describe('PixPaymentPage', () => {
     service.selectActiveOrder(activeOrderId);
 
     const load = service.loadWalletData();
-    const url = (path: string) => (req: { method: string; url: string }) =>
-      req.method === 'GET' && req.url === `${API}${path}`;
-    httpMock.expectOne(url(`/users/${AUTH_USER_ID}`)).flush(options.user ?? activeUser);
-    httpMock.expectOne(url('/wallets')).flush([baseWallet]);
-    httpMock.expectOne(url('/orders')).flush(options.orders ?? [pendingOrder]);
-    httpMock.expectOne(url('/payments')).flush(options.payments ?? [pendingPayment]);
+    await flushWalletLoad(
+      httpMock,
+      API,
+      AUTH_USER_ID,
+      options.user ?? activeUser,
+      baseWallet,
+      options.orders ?? [pendingOrder],
+      options.payments ?? [pendingPayment],
+    );
     await load;
 
     fixture = TestBed.createComponent(PixPaymentPage);
     element = fixture.nativeElement as HTMLElement;
     await settle();
-  }
-
-  function patch(path: string): TestRequest {
-    return httpMock.expectOne((req) => req.method === 'PATCH' && req.url === `${API}${path}`);
   }
 
   function one<T extends HTMLElement>(selector: string): T {
@@ -174,16 +164,6 @@ describe('PixPaymentPage', () => {
 
   function stubClipboard(writeText: (text: string) => Promise<void>): void {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-  }
-
-  /** Completes a successful confirmation chain: Payment PAID, Order COMPLETED, Wallet credited. */
-  async function flushApproval(): Promise<void> {
-    patch('/payments/pay-1').flush({ ...pendingPayment, status: 'PAID', paidAt: '2026-10-12T10:00:00.000Z' });
-    await tick();
-    patch('/orders/order-9').flush({ ...pendingOrder, status: 'COMPLETED' });
-    await tick();
-    patch('/wallets/wallet-1').flush({ ...baseWallet, tokenBalance: 15 });
-    await settle();
   }
 
   it('shows the AGUARDANDO PAGAMENTO label at both sizes, the Pix label and the 3 steps', async () => {
@@ -284,186 +264,29 @@ describe('PixPaymentPage', () => {
     expect(copyStatus().textContent).toContain(MSG_COPY_FAIL);
   });
 
-  it('approve: calls confirmPayment and navigates to /cofrinho/aprovado only after success', async () => {
+  it('payment mutations report unavailable without writing or navigating', async () => {
     await render();
 
     approveMobile().click();
-    fixture.detectChanges();
-    expect(approveMobile().disabled).toBe(true);
-    expect(approveDesktop().disabled).toBe(true);
-    expect(failButton().disabled).toBe(true);
-    expect(cancelButton().disabled).toBe(true);
-
-    patch('/payments/pay-1').flush({ ...pendingPayment, status: 'PAID', paidAt: '2026-10-12T10:00:00.000Z' });
-    await tick();
-    expect(navigate).not.toHaveBeenCalled();
-    patch('/orders/order-9').flush({ ...pendingOrder, status: 'COMPLETED' });
-    await tick();
-    patch('/wallets/wallet-1').flush({ ...baseWallet, tokenBalance: 15 });
     await settle();
-
-    expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/aprovado']);
-    expect(service.wallet()?.tokenBalance).toBe(15);
-  });
-
-  it('the desktop approve button runs the same action', async () => {
-    await render();
-
-    approveDesktop().click();
-    await flushApproval();
-
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/aprovado']);
-  });
-
-  it('simulate failure: calls failPayment, navigates to /cofrinho/falha and keeps the balance', async () => {
-    await render();
+    expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+      MSG_PAYMENT_UNAVAILABLE,
+    );
+    expect(navigate).not.toHaveBeenCalled();
 
     failButton().click();
-    fixture.detectChanges();
-    const request = patch('/payments/pay-1');
-    expect(request.request.body).toEqual({ status: 'FAILED' });
-    expect(navigate).not.toHaveBeenCalled();
-    request.flush({ ...pendingPayment, status: 'FAILED' });
     await settle();
-
-    expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/falha']);
-    expect(service.wallet()?.tokenBalance).toBe(10);
-    httpMock.expectNone((req) => req.url.includes('/wallets') && req.method === 'PATCH');
-  });
-
-  it('cancel: calls cancelOrder without confirmation and navigates to /cofrinho', async () => {
-    await render();
-
     cancelButton().click();
-    fixture.detectChanges();
-    const request = patch('/orders/order-9');
-    expect(request.request.body).toEqual({ status: 'CANCELLED' });
-    request.flush({ ...pendingOrder, status: 'CANCELLED' });
     await settle();
 
-    expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho']);
+    expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+      MSG_PAYMENT_UNAVAILABLE,
+    );
     expect(service.wallet()?.tokenBalance).toBe(10);
-  });
-
-  it('double click: a single call reaches the service, on every action', async () => {
-    await render();
-
-    approveMobile().click();
-    fixture.componentInstance.approve();
-    await fixture.componentInstance.approve();
-    approveDesktop().click();
-    fixture.detectChanges();
-    const request = patch('/payments/pay-1');
-    request.flush({ ...pendingPayment, status: 'PAID', paidAt: '2026-10-12T10:00:00.000Z' });
-    await tick();
-    patch('/orders/order-9').flush({ ...pendingOrder, status: 'COMPLETED' });
-    await tick();
-    patch('/wallets/wallet-1').flush({ ...baseWallet, tokenBalance: 15 });
-    await settle();
-
-    expect(navigate).toHaveBeenCalledTimes(1);
-  });
-
-  it('shares one lock across actions: while approving, fail and cancel are refused', async () => {
-    await render();
-
-    approveMobile().click();
-    await fixture.componentInstance.simulateFailure();
-    await fixture.componentInstance.cancel();
-    fixture.detectChanges();
-
-    httpMock.expectNone((req) => req.url.includes('/orders/'));
-    const request = patch('/payments/pay-1');
-    expect(request.request.body).toMatchObject({ status: 'PAID' });
-    request.flush({ ...pendingPayment, status: 'PAID' });
-    await tick();
-    patch('/orders/order-9').flush({ ...pendingOrder, status: 'COMPLETED' });
-    await tick();
-    patch('/wallets/wallet-1').flush({ ...baseWallet, tokenBalance: 15 });
-    await settle();
-
-    expect(navigate).toHaveBeenCalledTimes(1);
-  });
-
-  it('network error on approve: shows the service message, does not navigate and retries the same action', async () => {
-    await render();
-
-    approveMobile().click();
-    patch('/payments/pay-1').error(new ProgressEvent('error'));
-    await settle();
-
-    const alert = element.querySelector<HTMLElement>('[data-error][role="alert"]');
-    expect(alert?.textContent).toContain(MSG_OFFLINE);
+    expect(service.orders()[0].status).toBe('PENDING');
+    expect(service.payments()[0].status).toBe('PENDING');
     expect(navigate).not.toHaveBeenCalled();
-    expect(approveMobile().disabled).toBe(false);
-
-    const retry = one<HTMLButtonElement>('[data-retry]');
-    expect(retry.textContent?.trim()).toBe('Tentar novamente');
-    retry.click();
-    fixture.detectChanges();
-    await flushApproval();
-
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/aprovado']);
-  });
-
-  it('partial failure on approve (Order write fails): compensation message, no navigation, retry approves', async () => {
-    await render();
-
-    approveMobile().click();
-    patch('/payments/pay-1').flush({ ...pendingPayment, status: 'PAID' });
-    await tick();
-    patch('/orders/order-9').error(new ProgressEvent('error'));
-    await tick();
-    patch('/payments/pay-1').flush({ ...pendingPayment, status: 'PENDING' });
-    await settle();
-
-    expect(element.querySelector('[data-error][role="alert"]')).not.toBeNull();
-    expect(navigate).not.toHaveBeenCalled();
-    expect(service.wallet()?.tokenBalance).toBe(10);
-
-    one<HTMLButtonElement>('[data-retry]').click();
-    fixture.detectChanges();
-    await flushApproval();
-
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/aprovado']);
-  });
-
-  it('network error on simulate failure: "Tentar novamente" repeats failPayment, not approve', async () => {
-    await render();
-
-    failButton().click();
-    patch('/payments/pay-1').error(new ProgressEvent('error'));
-    await settle();
-    expect(navigate).not.toHaveBeenCalled();
-
-    one<HTMLButtonElement>('[data-retry]').click();
-    fixture.detectChanges();
-    const request = patch('/payments/pay-1');
-    expect(request.request.body).toEqual({ status: 'FAILED' });
-    request.flush({ ...pendingPayment, status: 'FAILED' });
-    await settle();
-
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/falha']);
-  });
-
-  it('network error on cancel: "Tentar novamente" repeats cancelOrder', async () => {
-    await render();
-
-    cancelButton().click();
-    patch('/orders/order-9').error(new ProgressEvent('error'));
-    await settle();
-    expect(navigate).not.toHaveBeenCalled();
-    expect(element.querySelector('[data-error]')?.textContent).toContain(MSG_OFFLINE);
-
-    one<HTMLButtonElement>('[data-retry]').click();
-    fixture.detectChanges();
-    patch('/orders/order-9').flush({ ...pendingOrder, status: 'CANCELLED' });
-    await settle();
-
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho']);
+    httpMock.expectNone((req) => req.method !== 'GET');
   });
 
   it('redirects to /cofrinho when there is no active order', async () => {
@@ -495,97 +318,6 @@ describe('PixPaymentPage', () => {
     await render({ payments: [{ ...pendingPayment, status: 'FAILED' }] });
 
     expect(navigate).toHaveBeenCalledWith(['/cofrinho']);
-  });
-
-  describe('after a successful action (page must not vanish)', () => {
-    function expectContentRendered(): void {
-      expect(element.querySelector('[data-pix-code]')).not.toBeNull();
-      expect(element.querySelector('img[src$="qr-code.png"]')).not.toBeNull();
-      expect(element.querySelector('[data-approve="mobile"]')).not.toBeNull();
-      expect(element.querySelector('[data-cancel]')).not.toBeNull();
-      expect(element.querySelector('[data-fail]')).not.toBeNull();
-    }
-
-    it('approve: content stays in the DOM right after the last PATCH, while navigation is pending', async () => {
-      await render();
-      navigate.mockReturnValue(new Promise<boolean>(() => undefined));
-
-      approveMobile().click();
-      await flushApproval();
-
-      expectContentRendered();
-    });
-
-    it('simulate failure: content stays in the DOM while navigation is pending', async () => {
-      await render();
-      navigate.mockReturnValue(new Promise<boolean>(() => undefined));
-
-      failButton().click();
-      patch('/payments/pay-1').flush({ ...pendingPayment, status: 'FAILED' });
-      await settle();
-
-      expectContentRendered();
-    });
-
-    it('cancel: content stays in the DOM while navigation is pending', async () => {
-      await render();
-      navigate.mockReturnValue(new Promise<boolean>(() => undefined));
-
-      cancelButton().click();
-      patch('/orders/order-9').flush({ ...pendingOrder, status: 'CANCELLED' });
-      await settle();
-
-      expectContentRendered();
-    });
-  });
-
-  describe('navigation failure after a successful action', () => {
-    const MSG_NAV =
-      'Não foi possível abrir a próxima tela. Volte ao Cofrinho para ver o seu pedido.';
-
-    async function approveAndExpectNavigationFailure(): Promise<void> {
-      approveMobile().click();
-      await flushApproval();
-
-      expect(navigate).toHaveBeenCalledTimes(1);
-      expect(element.querySelector('[data-pix-code]')).not.toBeNull();
-      const alert = element.querySelector<HTMLElement>('[data-navigation-error][role="alert"]');
-      expect(alert?.textContent).toContain(MSG_NAV);
-      const back = alert?.querySelector<HTMLAnchorElement>('a[data-back-to-wallet]');
-      expect(back?.getAttribute('href')).toBe('/cofrinho');
-      expect(back?.className).toContain('min-h-11');
-      expect(element.querySelector('[data-error]')).toBeNull();
-      expect(element.querySelector('[data-retry]')).toBeNull();
-      expect(fixture.componentInstance.submitting()).toBe(false);
-    }
-
-    it('navigate resolving false keeps the page and offers a way back to /cofrinho', async () => {
-      await render();
-      navigate.mockResolvedValue(false);
-
-      await approveAndExpectNavigationFailure();
-    });
-
-    it('navigate rejecting (unknown route) keeps the page and offers a way back to /cofrinho', async () => {
-      await render();
-      navigate.mockRejectedValue(new Error('Cannot match any routes'));
-
-      await approveAndExpectNavigationFailure();
-    });
-
-    it('does not navigate twice after the failure, even if an action is triggered again', async () => {
-      await render();
-      navigate.mockResolvedValue(false);
-      approveMobile().click();
-      await flushApproval();
-
-      await fixture.componentInstance.approve();
-      await fixture.componentInstance.cancel();
-      await settle();
-
-      httpMock.expectNone((req) => req.method === 'PATCH');
-      expect(navigate).toHaveBeenCalledTimes(1);
-    });
   });
 
   it('does not reload wallet data (no GET requests)', async () => {

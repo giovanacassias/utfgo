@@ -7,7 +7,23 @@ import { vi } from 'vitest';
 import { appConfig } from '../../../../app.config';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { AuthSession } from '../../../../core/models/auth.model';
+import { SUPABASE_REST_URL } from '../../../../core/supabase-rest-url.token';
 import { MeetingPoint } from '../../models/meeting-point.model';
+
+const restUrl = 'http://api.utfgo.test/rest/v1';
+const pointsUrl = `${restUrl}/meeting_points?select=*`;
+
+function asSupabaseRow(point: MeetingPoint) {
+  return {
+    id: point.id,
+    name: point.name,
+    address: point.address,
+    latitude: point.latitude,
+    longitude: point.longitude,
+    is_active: point.isActive,
+    created_at: point.createdAt,
+  };
+}
 
 const library: MeetingPoint = {
   id: 'library',
@@ -49,6 +65,7 @@ describe('PointsListPage', () => {
       providers: [
         ...appConfig.providers,
         provideHttpClientTesting(),
+        { provide: SUPABASE_REST_URL, useValue: restUrl },
         { provide: AuthService, useValue: { session } },
       ],
     });
@@ -68,7 +85,7 @@ describe('PointsListPage', () => {
       'Carregando pontos de encontro',
     );
 
-    http.expectOne({ method: 'GET', url: '/api/meeting-points' }).flush([library, gate]);
+    http.expectOne({ method: 'GET', url: pointsUrl }).flush([asSupabaseRow(library), asSupabaseRow(gate)]);
     await harness.fixture.whenStable();
 
     expect(view.querySelectorAll('app-point-card')).toHaveLength(0);
@@ -96,7 +113,7 @@ describe('PointsListPage', () => {
     expect(search).not.toBeNull();
     expect(onlyActive).not.toBeNull();
 
-    http.expectOne({ method: 'GET', url: '/api/meeting-points' }).flush([library, gate]);
+    http.expectOne({ method: 'GET', url: pointsUrl }).flush([asSupabaseRow(library), asSupabaseRow(gate)]);
     const [grid] = await harness.fixture.getDeferBlocks();
     await grid.render(DeferBlockState.Complete);
 
@@ -124,9 +141,12 @@ describe('PointsListPage', () => {
     expect(gateCard?.textContent).toContain(gate.name);
 
     view.querySelector<HTMLButtonElement>('app-point-card button')!.click();
-    const update = http.expectOne({ method: 'PATCH', url: '/api/meeting-points/gate' });
-    expect(update.request.body).toEqual({ isActive: true });
-    update.flush({ ...gate, isActive: true });
+    const update = http.expectOne({
+      method: 'PATCH',
+      url: `${restUrl}/meeting_points?id=eq.gate&select=*`,
+    });
+    expect(update.request.body).toEqual({ is_active: true });
+    update.flush([asSupabaseRow({ ...gate, isActive: true })]);
     await harness.fixture.whenStable();
 
     expect(view.querySelector('app-point-card')).toBe(gateCard);

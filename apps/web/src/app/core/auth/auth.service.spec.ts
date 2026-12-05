@@ -4,8 +4,9 @@ import { TestBed } from '@angular/core/testing';
 import { AuthChangeEvent, Session, SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { API_URL } from '../api-url.token';
+import { SUPABASE_REST_URL } from '../supabase-rest-url.token';
 import { AuthSession, User, Wallet } from '../models/auth.model';
+import { environment } from '../../../environments/environment';
 
 import { AuthService } from './auth.service';
 import { INSTITUTIONAL_EMAIL_DOMAINS } from './institutional-email.config';
@@ -57,6 +58,7 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('AuthService — Supabase Auth', () => {
+  const restUrl = `${environment.supabaseUrl}/rest/v1`;
   let service: AuthService;
   let http: HttpTestingController;
   let supabaseMock: SupabaseMockHarness;
@@ -78,6 +80,18 @@ describe('AuthService — Supabase Auth', () => {
     updatedAt: '2026-10-02T00:00:00.000Z',
   };
 
+  const userUrl = (id: string) =>
+    `${restUrl}/users?id=eq.${encodeURIComponent(id)}&select=id,email,name,campus,role,status&limit=1`;
+  const walletUrl = (userId: string) =>
+    `${restUrl}/wallets?user_id=eq.${encodeURIComponent(userId)}&select=id,user_id,token_balance,penalty_points,updated_at&limit=1`;
+  const asSupabaseWalletRow = (wallet: Wallet) => ({
+    id: wallet.id,
+    user_id: wallet.userId,
+    token_balance: wallet.tokenBalance,
+    penalty_points: wallet.penaltyPoints,
+    updated_at: wallet.updatedAt,
+  });
+
   function setupService(providers: unknown[] = []): void {
     TestBed.resetTestingModule();
     supabaseMock = createSupabaseMock();
@@ -88,7 +102,7 @@ describe('AuthService — Supabase Auth', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: SUPABASE_CLIENT, useValue: supabaseMock.client },
-        { provide: API_URL, useValue: '/api/' },
+        { provide: SUPABASE_REST_URL, useValue: restUrl },
         ...providers,
       ],
     });
@@ -173,7 +187,7 @@ describe('AuthService — Supabase Auth', () => {
       expect(supabaseMock.auth.signUp).not.toHaveBeenCalled();
     });
 
-    it('creates account via signUp, syncs User and Wallet in json-server, and stores JWT session', async () => {
+    it('creates account via Supabase Auth and reads trigger-created User and Wallet rows', async () => {
       supabaseMock.auth.signUp.mockResolvedValue({
         data: {
           user: {
@@ -205,44 +219,31 @@ describe('AuthService — Supabase Auth', () => {
       });
 
       await flushMicrotasks();
-      const userLookup = http.expectOne('/api/users?email=bia%40utfpr.edu.br');
+      const userLookup = http.expectOne(userUrl('supa-user-1'));
       expect(userLookup.request.method).toBe('GET');
-      userLookup.flush([]);
-
-      await flushMicrotasks();
-      const userCreate = http.expectOne('/api/users');
-      expect(userCreate.request.method).toBe('POST');
-      expect(userCreate.request.body).toMatchObject({
+      const createdUser: User = {
+        id: 'supa-user-1',
         name: 'Bia UTFPR',
         email: 'bia@utfpr.edu.br',
         campus: 'Pato Branco',
         role: 'PASSENGER',
         status: 'ACTIVE',
-      });
-      const createdUser: User = {
-        ...userCreate.request.body,
       };
-      userCreate.flush(createdUser);
+      userLookup.flush([createdUser]);
 
       await flushMicrotasks();
-      const walletLookup = http.expectOne(
-        `/api/wallets?userId=${encodeURIComponent(createdUser.id)}`,
-      );
+      const walletLookup = http.expectOne(walletUrl(createdUser.id));
       expect(walletLookup.request.method).toBe('GET');
-      walletLookup.flush([]);
-
-      await flushMicrotasks();
-      const walletCreate = http.expectOne('/api/wallets');
-      expect(walletCreate.request.method).toBe('POST');
-      expect(walletCreate.request.body).toMatchObject({
+      const createdWallet: Wallet = {
+        id: 'wallet-supa-user-1',
         userId: createdUser.id,
         tokenBalance: 0,
         penaltyPoints: 0,
-      });
-      const createdWallet: Wallet = {
-        ...walletCreate.request.body,
+        updatedAt: '2026-10-02T00:00:00.000Z',
       };
-      walletCreate.flush(createdWallet);
+      walletLookup.flush([asSupabaseWalletRow(createdWallet)]);
+
+      http.expectNone((request) => request.method === 'POST');
 
       const session = await registerPromise;
       expect(session).toEqual({
@@ -305,7 +306,7 @@ describe('AuthService — Supabase Auth', () => {
       expect(service.session()).toBeNull();
     });
 
-    it('keeps session null and throws friendly error if json-server sync fails on register', async () => {
+    it('keeps session null and shows a friendly message when wallet loading fails on register', async () => {
       supabaseMock.auth.signUp.mockResolvedValue({
         data: {
           user: { id: 'supa-user-err', email: 'erro@utfpr.edu.br' },
@@ -322,17 +323,15 @@ describe('AuthService — Supabase Auth', () => {
       });
 
       await flushMicrotasks();
-      http.expectOne('/api/users?email=erro%40utfpr.edu.br').flush([]);
+      http.expectOne(userUrl('supa-user-err')).flush([{
+        ...activeUser,
+        id: 'supa-user-err',
+        email: 'erro@utfpr.edu.br',
+        name: 'Erro UTFPR',
+      }]);
 
       await flushMicrotasks();
-      const createUser = http.expectOne('/api/users');
-      createUser.flush(createUser.request.body);
-
-      await flushMicrotasks();
-      http.expectOne('/api/wallets?userId=supa-user-err').flush([]);
-
-      await flushMicrotasks();
-      http.expectOne('/api/wallets').error(new ProgressEvent('error'));
+      http.expectOne(walletUrl('supa-user-err')).error(new ProgressEvent('error'));
 
       await expect(registerPromise).rejects.toThrow(
         'Não foi possível concluir a autenticação. Verifique sua conexão e tente novamente.',
@@ -391,10 +390,10 @@ describe('AuthService — Supabase Auth', () => {
       });
 
       await flushMicrotasks();
-      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+      http.expectOne(userUrl(activeUser.id)).flush([activeUser]);
 
       await flushMicrotasks();
-      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+      http.expectOne(walletUrl(activeUser.id)).flush([asSupabaseWalletRow(activeWallet)]);
 
       const session = await loginPromise;
       expect(session).toEqual({
@@ -405,7 +404,7 @@ describe('AuthService — Supabase Auth', () => {
       expect(service.session()).toEqual(session);
     });
 
-    it('creates missing User and Wallet in json-server when logging in a Supabase-only user', async () => {
+    it('does not create profile or wallet from the browser when the auth profile is missing', async () => {
       supabaseMock.auth.signInWithPassword.mockResolvedValue({
         data: {
           user: {
@@ -424,31 +423,11 @@ describe('AuthService — Supabase Auth', () => {
       });
 
       await flushMicrotasks();
-      http.expectOne('/api/users?email=novo%40utfpr.edu.br').flush([]);
+      http.expectOne(userUrl('supa-only-1')).flush([]);
 
-      await flushMicrotasks();
-      const createUser = http.expectOne('/api/users');
-      expect(createUser.request.body).toMatchObject({
-        id: 'supa-only-1',
-        name: 'Novo Usuário',
-        email: 'novo@utfpr.edu.br',
-        campus: 'Londrina',
-        role: 'PASSENGER',
-        status: 'ACTIVE',
-      });
-      createUser.flush(createUser.request.body);
-
-      await flushMicrotasks();
-      http.expectOne('/api/wallets?userId=supa-only-1').flush([]);
-
-      await flushMicrotasks();
-      const createWallet = http.expectOne('/api/wallets');
-      createWallet.flush(createWallet.request.body);
-
-      const session = await loginPromise;
-      expect(session.user.id).toBe('supa-only-1');
-      expect(session.wallet?.tokenBalance).toBe(0);
-      expect(session.token).toBe('jwt-new-user');
+      await expect(loginPromise).rejects.toThrow('Não foi possível carregar o perfil da sua conta.');
+      http.expectNone((request) => request.method === 'POST');
+      expect(service.session()).toBeNull();
     });
 
     it('translates invalid login credentials from Supabase into Portuguese', async () => {
@@ -497,7 +476,7 @@ describe('AuthService — Supabase Auth', () => {
 
         await flushMicrotasks();
         http
-          .expectOne('/api/users?email=ana%40alunos.utfpr.edu.br')
+          .expectOne(userUrl(activeUser.id))
           .flush([{ ...activeUser, status }]);
 
         await expect(loginPromise).rejects.toThrow(expectedMessage);
@@ -522,10 +501,10 @@ describe('AuthService — Supabase Auth', () => {
       const restorePromise = service.ensureSessionRestored();
 
       await flushMicrotasks();
-      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+      http.expectOne(userUrl(activeUser.id)).flush([activeUser]);
 
       await flushMicrotasks();
-      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+      http.expectOne(walletUrl(activeUser.id)).flush([asSupabaseWalletRow(activeWallet)]);
 
       const restored = await restorePromise;
       expect(restored).toEqual({
@@ -565,9 +544,9 @@ describe('AuthService — Supabase Auth', () => {
 
       const firstPromise = service.ensureSessionRestored();
       await flushMicrotasks();
-      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+      http.expectOne(userUrl(activeUser.id)).flush([activeUser]);
       await flushMicrotasks();
-      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+      http.expectOne(walletUrl(activeUser.id)).flush([asSupabaseWalletRow(activeWallet)]);
       const first = await firstPromise;
 
       const second = await service.ensureSessionRestored();
@@ -592,7 +571,7 @@ describe('AuthService — Supabase Auth', () => {
 
         await flushMicrotasks();
         http
-          .expectOne('/api/users?email=ana%40alunos.utfpr.edu.br')
+          .expectOne(userUrl(activeUser.id))
           .flush([{ ...activeUser, status }]);
 
         const restored = await restorePromise;
@@ -627,10 +606,10 @@ describe('AuthService — Supabase Auth', () => {
       });
 
       await flushMicrotasks();
-      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+      http.expectOne(userUrl(activeUser.id)).flush([activeUser]);
 
       await flushMicrotasks();
-      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+      http.expectOne(walletUrl(activeUser.id)).flush([asSupabaseWalletRow(activeWallet)]);
 
       const [firstResult, secondResult] = await Promise.all([firstCall, secondCall]);
       expect(firstResult).toEqual(secondResult);
@@ -650,9 +629,9 @@ describe('AuthService — Supabase Auth', () => {
 
       const restorePromise = service.ensureSessionRestored();
       await flushMicrotasks();
-      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+      http.expectOne(userUrl(activeUser.id)).flush([activeUser]);
       await flushMicrotasks();
-      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+      http.expectOne(walletUrl(activeUser.id)).flush([asSupabaseWalletRow(activeWallet)]);
       await restorePromise;
 
       supabaseMock.emitAuthChange('TOKEN_REFRESHED', {
@@ -690,19 +669,19 @@ describe('AuthService — Supabase Auth', () => {
         password: 'Password1!',
       });
       await flushMicrotasks();
-      http.expectOne('/api/users?email=ana%40alunos.utfpr.edu.br').flush([activeUser]);
+      http.expectOne(userUrl(activeUser.id)).flush([activeUser]);
       await flushMicrotasks();
-      http.expectOne('/api/wallets?userId=user-1').flush([activeWallet]);
+      http.expectOne(walletUrl(activeUser.id)).flush([asSupabaseWalletRow(activeWallet)]);
       return loginPromise;
     }
 
-    it('calls supabase.auth.signOut() and clears reactive session on logout', async () => {
+    it('signs out only the current Supabase session and clears reactive state', async () => {
       await authenticateForTest();
       expect(service.session()).not.toBeNull();
 
       await service.logout();
 
-      expect(supabaseMock.auth.signOut).toHaveBeenCalledTimes(1);
+      expect(supabaseMock.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
       expect(service.session()).toBeNull();
     });
 

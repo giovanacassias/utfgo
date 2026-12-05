@@ -111,12 +111,12 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
 
 - [x] **ID20:** Realizar requisições assíncronas (GET) a uma API pública.
   `CepService` consulta o ViaCEP via GET. Há testes do serviço com HTTP simulado.
-- [ ] **ID21:** Implementar o fluxo de Autenticação e Gerenciamento de Sessão (JWT) conectando a aplicação aos serviços de identidade do BaaS (ex: Supabase Auth).
-  Cadastro, OTP e sessão usam a API local do MVP. A integração com a identidade e o JWT do BaaS segue pendente.
+- [x] **ID21:** Implementar o fluxo de Autenticação e Gerenciamento de Sessão (JWT) conectando a aplicação aos serviços de identidade do BaaS (ex: Supabase Auth).
+  Cadastro e sessão usam Supabase Auth; o token JWT da sessão autentica as requisições ao PostgREST.
 - [ ] **ID22:** Realizar o ciclo completo de operações CRUD (GET, POST, PUT, PATCH, DELETE) conectando a aplicação a um Backend-as-a-Service (ex: Supabase, PocketBase).
-  Há operações de dados via `json-server`. O ciclo completo de CRUD no BaaS segue pendente.
-- [ ] **ID23:** Implementar Functional Interceptors para injetar tokens de autenticação globalmente e tratar erros de forma centralizada.
-  `MeetingPointsService` adiciona o Bearer manualmente. Faltam interceptor funcional global e tratamento centralizado de erros.
+  Auth, pontos de encontro e carteira leem dados via Supabase REST; pontos de encontro também permitem criar e atualizar. As escritas de pagamento estão indisponíveis e o CRUD de caronas segue pendente.
+- [x] **ID23:** Implementar Functional Interceptors para injetar tokens de autenticação globalmente e tratar erros de forma centralizada.
+  O interceptor adiciona credenciais apenas às requisições REST do Supabase e trata respostas 401; erros de rede são apresentados pelos Services.
 - [x] **ID24:** Aplicar validações em Formulários Reativos, exibindo mensagens de erro claras e desabilitando o botão de submit com base na validade do formulário.
   O cadastro de pontos valida campos obrigatórios, CEP e coordenadas, exibe mensagens de erro e desabilita o envio quando inválido.
 - [x] **ID25:** Fazer a ponte entre o assincronismo e a reatividade utilizando toSignal() e toObservable(), integrando RxJS com o ecossistema de Signals.
@@ -167,7 +167,7 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
 | Entrega | Situação no repositório |
 | --- | --- |
 | E1 | Escopo, Gitflow, checklist, Design System e Tailwind registrados. O README contém o link do Figma. Falta confirmar o acesso público e a navegação do protótipo. |
-| E2 | Cadastro e login por OTP, compra simulada de fichas e gestão de pontos de encontro implementados sobre o `json-server`. Caronas, histórico e perfil ainda usam telas provisórias. A conclusão do escopo mínimo e a submissão no Moodle seguem sem confirmação. |
-| E3 | Pendentes a migração de dados e sessão para BaaS, a aplicação completa em produção e a evidência do vídeo. O README e a arquitetura ainda apontam para NestJS, em desacordo com a regra de BaaS da disciplina. |
+| E2 | No MVP, cadastro e login por OTP, compra simulada de fichas e gestão de pontos de encontro foram implementados sobre o `json-server`. Os Services dessas áreas agora usam Supabase; caronas, histórico e perfil ainda usam telas provisórias. A conclusão do escopo mínimo e a submissão no Moodle seguem sem confirmação. |
+| E3 | Dados e sessão já usam Supabase. O CRUD de caronas, a aplicação completa em produção e a evidência do vídeo seguem pendentes. |
 
 O [README](../README.md) já contém nome, descrição, autores e links para os documentos e o Figma. Ainda precisa refletir a stack atual, documentar `npm run dev`, incluir imagens das telas e receber a URL de produção quando houver deploy.

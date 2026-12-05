@@ -1,15 +1,16 @@
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { vi } from 'vitest';
 
-import { WALLET_API_URL } from '../../../../app.config';
+import { SUPABASE_REST_URL } from '../../../../core/supabase-rest-url.token';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { AuthSession } from '../../../../core/models/auth.model';
-import { Order, Payment, User, Wallet } from '../../models/wallet.model';
+import { Order, User, Wallet } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
+import { flushWalletLoad } from '../../testing/wallet-test-helpers';
 import { PaymentMethodPage } from './payment-method.page';
 
 const AUTH_USER_ID = 'user-42';
@@ -27,9 +28,8 @@ function publicFileExists(src: string): boolean {
   return [`${cwd}/public/${src}`, `${cwd}/apps/web/public/${src}`].some((path) => existsSync(path));
 }
 
-const API = 'http://api.utfgo.test';
-const MSG_OFFLINE =
-  'Não foi possível conectar ao servidor da carteira. Verifique sua conexão e tente novamente.';
+const API = 'http://api.utfgo.test/rest/v1';
+const MSG_PAYMENT_UNAVAILABLE = 'As operações de pagamento não estão disponíveis nesta etapa.';
 
 const activeUser: User = {
   id: AUTH_USER_ID,
@@ -81,7 +81,7 @@ describe('PaymentMethodPage', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: WALLET_API_URL, useValue: API },
+        { provide: SUPABASE_REST_URL, useValue: API },
         { provide: AuthService, useValue: { session: session.asReadonly() } },
       ],
     });
@@ -94,13 +94,16 @@ describe('PaymentMethodPage', () => {
     httpMock.verify();
   });
 
-  function flushLoad(options: { user?: User; orders?: Order[] } = {}): void {
-    const url = (path: string) => (req: { method: string; url: string }) =>
-      req.method === 'GET' && req.url === `${API}${path}`;
-    httpMock.expectOne(url(`/users/${AUTH_USER_ID}`)).flush(options.user ?? activeUser);
-    httpMock.expectOne(url('/wallets')).flush([baseWallet]);
-    httpMock.expectOne(url('/orders')).flush(options.orders ?? []);
-    httpMock.expectOne(url('/payments')).flush([]);
+  async function flushLoad(options: { user?: User; orders?: Order[] } = {}): Promise<void> {
+    await flushWalletLoad(
+      httpMock,
+      API,
+      AUTH_USER_ID,
+      options.user ?? activeUser,
+      baseWallet,
+      options.orders ?? [],
+      [],
+    );
   }
 
   async function settle(): Promise<void> {
@@ -115,12 +118,8 @@ describe('PaymentMethodPage', () => {
     fixture = TestBed.createComponent(PaymentMethodPage);
     element = fixture.nativeElement as HTMLElement;
     fixture.detectChanges();
-    flushLoad(options);
+    await flushLoad(options);
     await settle();
-  }
-
-  function post(path: string): TestRequest {
-    return httpMock.expectOne((req) => req.method === 'POST' && req.url === `${API}${path}`);
   }
 
   function submitButton(): HTMLButtonElement {
@@ -128,37 +127,13 @@ describe('PaymentMethodPage', () => {
   }
 
   function methodButton(method: 'PIX' | 'CREDIT_CARD'): HTMLButtonElement {
-    return element.querySelector<HTMLButtonElement>(`[data-method="${method}"]`) as HTMLButtonElement;
+    return element.querySelector<HTMLButtonElement>(
+      `[data-method="${method}"]`,
+    ) as HTMLButtonElement;
   }
 
   async function choose(method: 'PIX' | 'CREDIT_CARD'): Promise<void> {
     methodButton(method).click();
-    await settle();
-  }
-
-  /** Completes a successful POST /orders + POST /payments chain. */
-  async function flushCreation(tokensCount: number): Promise<void> {
-    const order: Order = {
-      id: 'order-new',
-      userId: AUTH_USER_ID,
-      tokensCount,
-      amountCents: tokensCount * 200,
-      status: 'PENDING',
-      createdAt: '2026-10-12T10:00:00.000Z',
-    };
-    post('/orders').flush(order);
-    await Promise.resolve();
-    const payment: Payment = {
-      id: 'pay-new',
-      orderId: order.id,
-      gatewayPaymentId: 'mp-pix-1',
-      method: 'PIX',
-      amountCents: order.amountCents,
-      status: 'PENDING',
-      paidAt: null,
-      createdAt: '2026-10-12T10:00:01.000Z',
-    };
-    post('/payments').flush(payment);
     await settle();
   }
 
@@ -189,42 +164,19 @@ describe('PaymentMethodPage', () => {
     expect(submitButton().textContent?.trim()).toBe('Confirmar e gerar Pix');
   });
 
-  it('creates a PENDING Order and Payment for Pix and navigates only after success', async () => {
+  it('reports that Pix creation is unavailable without writing or navigating', async () => {
     service.setDraftTokensCount(8);
     await render();
 
     submitButton().click();
-    fixture.detectChanges();
-
-    const orderRequest = post('/orders');
-    expect(orderRequest.request.body).toMatchObject({
-      tokensCount: 8,
-      amountCents: 1600,
-      status: 'PENDING',
-    });
-    expect(navigate).not.toHaveBeenCalled();
-    expect(submitButton().disabled).toBe(true);
-    expect(submitButton().textContent?.trim()).toBe('Gerando Pix...');
-
-    orderRequest.flush({ ...pendingOrder, id: 'order-new', tokensCount: 8, amountCents: 1600 });
-    await Promise.resolve();
-    const paymentRequest = post('/payments');
-    expect(paymentRequest.request.body).toMatchObject({
-      orderId: 'order-new',
-      method: 'PIX',
-      status: 'PENDING',
-    });
-    expect(navigate).not.toHaveBeenCalled();
-
-    paymentRequest.flush({
-      id: 'pay-new',
-      ...paymentRequest.request.body,
-    });
     await settle();
 
-    expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/pix']);
+    expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+      MSG_PAYMENT_UNAVAILABLE,
+    );
+    expect(navigate).not.toHaveBeenCalled();
     expect(service.wallet()?.tokenBalance).toBe(10);
+    httpMock.expectNone((req) => req.method !== 'GET');
   });
 
   it('goes to /cofrinho/cartao with Card selected without any creation call', async () => {
@@ -239,7 +191,7 @@ describe('PaymentMethodPage', () => {
     httpMock.expectNone((req) => req.method === 'POST');
   });
 
-  it('retry flow: only POST /payments for the same orderId and no POST /orders', async () => {
+  it('retry does not write or navigate when payment operations are unavailable', async () => {
     service.setDraftTokensCount(3);
     service.selectActiveOrder(pendingOrder.id);
     await render({ orders: [pendingOrder] });
@@ -251,20 +203,15 @@ describe('PaymentMethodPage', () => {
     submitButton().click();
     await settle();
 
-    httpMock.expectNone((req) => req.method === 'POST' && req.url === `${API}/orders`);
-    const paymentRequest = post('/payments');
-    expect(paymentRequest.request.body).toMatchObject({
-      orderId: 'order-9',
-      method: 'PIX',
-      status: 'PENDING',
-    });
-    paymentRequest.flush({ id: 'pay-retry', ...paymentRequest.request.body });
-    await settle();
-
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/pix']);
+    expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+      MSG_PAYMENT_UNAVAILABLE,
+    );
+    expect(service.activeOrderId()).toBe('order-9');
+    expect(navigate).not.toHaveBeenCalled();
+    httpMock.expectNone((req) => req.method !== 'GET');
   });
 
-  it('new purchase: an old PENDING Order does not override the new draft', async () => {
+  it('a new draft remains selected and is not submitted when payments are unavailable', async () => {
     const oldOrder: Order = { ...pendingOrder, id: 'order-old', tokensCount: 8, amountCents: 1600 };
     service.selectActiveOrder(oldOrder.id);
     service.setDraftTokensCount(20);
@@ -275,62 +222,35 @@ describe('PaymentMethodPage', () => {
     expect(element.textContent).toContain('R$ 40,00');
 
     submitButton().click();
-    fixture.detectChanges();
-
-    const orderRequest = post('/orders');
-    expect(orderRequest.request.body).toMatchObject({ tokensCount: 20, amountCents: 4000 });
-    orderRequest.flush({ ...oldOrder, id: 'order-new', tokensCount: 20, amountCents: 4000 });
-    await Promise.resolve();
-    const paymentRequest = post('/payments');
-    expect(paymentRequest.request.body).toMatchObject({ orderId: 'order-new' });
-    paymentRequest.flush({ id: 'pay-new', ...paymentRequest.request.body });
     await settle();
 
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/pix']);
+    expect(service.draftTokensCount()).toBe(20);
+    expect(service.activeOrderId()).toBeNull();
+    expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+      MSG_PAYMENT_UNAVAILABLE,
+    );
+    expect(navigate).not.toHaveBeenCalled();
+    httpMock.expectNone((req) => req.method !== 'GET');
   });
 
-  it('ignores repeated clicks while loading: a single Order is created', async () => {
+  it('repeated submit attempts do not create orders or payments', async () => {
     service.setDraftTokensCount(8);
     await render();
 
+    await fixture.componentInstance.confirm();
     submitButton().click();
-    fixture.componentInstance.confirm();
     await fixture.componentInstance.confirm();
     fixture.detectChanges();
-
-    const orderRequest = post('/orders');
-    expect(submitButton().disabled).toBe(true);
-    orderRequest.flush({ ...pendingOrder, id: 'order-new', tokensCount: 8, amountCents: 1600 });
-    await Promise.resolve();
-    post('/payments').flush({ id: 'pay-new', orderId: 'order-new' });
     await settle();
 
-    expect(navigate).toHaveBeenCalledTimes(1);
-  });
-
-  it('server offline: shows the message, stays, keeps summary and method, and retries', async () => {
-    service.setDraftTokensCount(8);
-    await render();
-
-    submitButton().click();
-    post('/orders').error(new ProgressEvent('error'));
-    await settle();
-
-    const alert = element.querySelector<HTMLElement>('[data-error][role="alert"]');
-    expect(alert?.textContent).toContain(MSG_OFFLINE);
     expect(navigate).not.toHaveBeenCalled();
     expect(service.draftTokensCount()).toBe(8);
     expect(element.textContent).toContain('R$ 16,00');
     expect(methodButton('PIX').getAttribute('aria-checked')).toBe('true');
-    expect(submitButton().disabled).toBe(false);
-
-    const retry = element.querySelector<HTMLButtonElement>('[data-retry]');
-    expect(retry?.textContent?.trim()).toBe('Tentar novamente');
-    retry?.click();
-    fixture.detectChanges();
-    await flushCreation(8);
-
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/pix']);
+    expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+      MSG_PAYMENT_UNAVAILABLE,
+    );
+    httpMock.expectNone((req) => req.method !== 'GET');
   });
 
   it('redirects to /cofrinho/comprar without a draft and without an active order', async () => {

@@ -4,19 +4,34 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
-import { appConfig, WALLET_API_URL } from '../../../app.config';
-import { API_URL } from '../../../core/api-url.token';
+import { SUPABASE_REST_URL } from '../../../core/supabase-rest-url.token';
 import { AuthService } from '../../../core/auth/auth.service';
 import { AuthSession } from '../../../core/models/auth.model';
 import { CreateMeetingPointPayload, MeetingPoint } from '../models/meeting-point.model';
 import { MeetingPointsService } from './meeting-points.service';
+import { environment } from '../../../../environments/environment';
 
 const DUPLICATE_MESSAGE = 'Já existe um ponto de encontro com este nome neste endereço.';
 const NETWORK_MESSAGE =
   'Não foi possível conectar ao servidor de pontos de encontro. Verifique sua conexão e tente novamente.';
 
 describe('MeetingPointsService (CA11, CA12, CA14)', () => {
-  const mockApiUrl = 'http://api.utfgo.test';
+  const mockRestUrl = 'http://api.utfgo.test/rest/v1';
+  const pointsUrl = `${mockRestUrl}/meeting_points?select=*`;
+  const pointUrl = (id: string) =>
+    `${mockRestUrl}/meeting_points?id=eq.${encodeURIComponent(id)}&select=*&limit=1`;
+  const updatePointUrl = (id: string) =>
+    `${mockRestUrl}/meeting_points?id=eq.${encodeURIComponent(id)}&select=*`;
+
+  const asSupabaseRow = (point: MeetingPoint) => ({
+    id: point.id,
+    name: point.name,
+    address: point.address,
+    latitude: point.latitude,
+    longitude: point.longitude,
+    is_active: point.isActive,
+    created_at: point.createdAt,
+  });
 
   const activePoint: MeetingPoint = {
     id: 'point-1',
@@ -54,7 +69,7 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: API_URL, useValue: mockApiUrl },
+        { provide: SUPABASE_REST_URL, useValue: mockRestUrl },
       ],
     });
 
@@ -68,7 +83,7 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
 
   async function loadPoints(points: MeetingPoint[] = [activePoint, inactivePoint]): Promise<void> {
     const loadPromise = service.loadPoints();
-    httpTesting.expectOne(`${mockApiUrl}/meeting-points`).flush(points);
+    httpTesting.expectOne(pointsUrl).flush(points.map(asSupabaseRow));
     await loadPromise;
   }
 
@@ -82,13 +97,13 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
   });
 
   describe('loading', () => {
-    it('loads meeting points from GET /meeting-points', async () => {
+    it('loads meeting points from Supabase REST', async () => {
       const loadPromise = service.loadPoints();
       expect(service.loading.load()).toBe(true);
 
-      const req = httpTesting.expectOne(`${mockApiUrl}/meeting-points`);
+      const req = httpTesting.expectOne(pointsUrl);
       expect(req.request.method).toBe('GET');
-      req.flush([activePoint, inactivePoint]);
+      req.flush([asSupabaseRow(activePoint), asSupabaseRow(inactivePoint)]);
 
       await loadPromise;
 
@@ -101,22 +116,22 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
       await loadPoints([activePoint]);
 
       const secondLoad = service.loadPoints();
-      const getRequest = httpTesting.expectOne(`${mockApiUrl}/meeting-points`);
+      const getRequest = httpTesting.expectOne(pointsUrl);
       const togglePromise = service.toggleStatus(activePoint.id);
-      const patchRequest = httpTesting.expectOne(`${mockApiUrl}/meeting-points/${activePoint.id}`);
+      const patchRequest = httpTesting.expectOne(updatePointUrl(activePoint.id));
 
       expect(service.loading.load()).toBe(true);
       expect(service.loading.toggle()).toBe(true);
       expect(service.isLoading()).toBe(true);
 
-      getRequest.flush([activePoint]);
+      getRequest.flush([asSupabaseRow(activePoint)]);
       await secondLoad;
 
       expect(service.loading.load()).toBe(false);
       expect(service.loading.toggle()).toBe(true);
       expect(service.isLoading()).toBe(true);
 
-      patchRequest.flush({ ...activePoint, isActive: false });
+      patchRequest.flush([asSupabaseRow({ ...activePoint, isActive: false })]);
       await togglePromise;
 
       expect(service.loading.toggle()).toBe(false);
@@ -127,7 +142,7 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
       const loadPromise = service.loadPoints();
 
       httpTesting
-        .expectOne(`${mockApiUrl}/meeting-points`)
+        .expectOne(pointsUrl)
         .error(new ProgressEvent('error'), { status: 0, statusText: 'Unknown Error' });
 
       await loadPromise;
@@ -151,10 +166,17 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
 
       const createPromise = service.createPoint(payload);
 
-      const req = httpTesting.expectOne(`${mockApiUrl}/meeting-points`);
+      const req = httpTesting.expectOne(pointsUrl);
       expect(req.request.method).toBe('POST');
-      expect(req.request.body).toEqual({ ...payload, isActive: true });
-      req.flush(createdPoint);
+      expect(req.request.headers.get('Prefer')).toBe('return=representation');
+      expect(req.request.body).toEqual({
+        name: payload.name,
+        address: payload.address,
+        latitude: payload.latitude,
+        longitude: payload.longitude,
+        is_active: true,
+      });
+      req.flush([asSupabaseRow(createdPoint)]);
 
       const created = await createPromise;
 
@@ -168,7 +190,7 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
       const first = service.createPoint(newPointPayload);
       const second = service.createPoint(newPointPayload);
 
-      const requests = httpTesting.match(`${mockApiUrl}/meeting-points`);
+      const requests = httpTesting.match(pointsUrl);
       expect(requests).toHaveLength(1);
       expect(requests[0].request.method).toBe('POST');
 
@@ -177,7 +199,7 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
         id: 'point-new',
         createdAt: '2026-11-22T10:00:00.000Z',
       };
-      requests[0].flush(createdPoint);
+      requests[0].flush([asSupabaseRow(createdPoint)]);
 
       expect(await first).toEqual(createdPoint);
       expect(await second).toBeNull();
@@ -209,7 +231,7 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
     it('shows the server uniqueness message when the local list is empty (direct link to /novo)', async () => {
       const created = service.createPoint(newPointPayload);
 
-      const req = httpTesting.expectOne(`${mockApiUrl}/meeting-points`);
+      const req = httpTesting.expectOne(pointsUrl);
       expect(req.request.method).toBe('POST');
       req.flush({ message: DUPLICATE_MESSAGE }, { status: 409, statusText: 'Conflict' });
 
@@ -221,17 +243,18 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
   });
 
   describe('CA14 — Desativação / Reativação (Soft Delete)', () => {
-    it('deactivates a point via PATCH /meeting-points/:id and updates the reactive state without DELETE', async () => {
+    it('deactivates a point via PATCH and updates the reactive state without DELETE', async () => {
       await loadPoints([activePoint, inactivePoint]);
 
       const togglePromise = service.toggleStatus(activePoint.id);
 
-      const req = httpTesting.expectOne(`${mockApiUrl}/meeting-points/${activePoint.id}`);
+      const req = httpTesting.expectOne(updatePointUrl(activePoint.id));
       expect(req.request.method).toBe('PATCH');
-      expect(req.request.body).toEqual({ isActive: false });
+      expect(req.request.headers.get('Prefer')).toBe('return=representation');
+      expect(req.request.body).toEqual({ is_active: false });
 
       const updatedPoint: MeetingPoint = { ...activePoint, isActive: false };
-      req.flush(updatedPoint);
+      req.flush([asSupabaseRow(updatedPoint)]);
 
       const updated = await togglePromise;
 
@@ -242,17 +265,18 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
       httpTesting.expectNone((req) => req.method === 'DELETE');
     });
 
-    it('reactivates an inactive point via PATCH /meeting-points/:id with isActive true', async () => {
+    it('reactivates an inactive point via PATCH with isActive true', async () => {
       await loadPoints([inactivePoint]);
 
       const togglePromise = service.toggleStatus(inactivePoint.id);
 
-      const req = httpTesting.expectOne(`${mockApiUrl}/meeting-points/${inactivePoint.id}`);
+      const req = httpTesting.expectOne(updatePointUrl(inactivePoint.id));
       expect(req.request.method).toBe('PATCH');
-      expect(req.request.body).toEqual({ isActive: true });
+      expect(req.request.headers.get('Prefer')).toBe('return=representation');
+      expect(req.request.body).toEqual({ is_active: true });
 
       const updatedPoint: MeetingPoint = { ...inactivePoint, isActive: true };
-      req.flush(updatedPoint);
+      req.flush([asSupabaseRow(updatedPoint)]);
 
       const updated = await togglePromise;
 
@@ -262,59 +286,59 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
     });
 
     it('loads a point by id before toggling it when the list is empty', async () => {
-      const url = `${mockApiUrl}/meeting-points/${activePoint.id}`;
+      const getUrl = pointUrl(activePoint.id);
+      const patchUrl = updatePointUrl(activePoint.id);
       const pending = service.toggleStatus(activePoint.id);
 
-      httpTesting.expectOne({ method: 'GET', url }).flush(activePoint);
+      httpTesting.expectOne({ method: 'GET', url: getUrl }).flush([asSupabaseRow(activePoint)]);
       await Promise.resolve();
-      const patch = httpTesting.expectOne({ method: 'PATCH', url });
-      expect(patch.request.body).toEqual({ isActive: false });
+      const patch = httpTesting.expectOne({ method: 'PATCH', url: patchUrl });
+      expect(patch.request.body).toEqual({ is_active: false });
       const updated = { ...activePoint, isActive: false };
-      patch.flush(updated);
+      patch.flush([asSupabaseRow(updated)]);
 
       expect(await pending).toEqual(updated);
       expect(service.points()).toEqual([updated]);
     });
 
     it('keeps loading until status changes for both points finish', async () => {
-      const activeUrl = `${mockApiUrl}/meeting-points/${activePoint.id}`;
-      const inactiveUrl = `${mockApiUrl}/meeting-points/${inactivePoint.id}`;
+      const activeUrl = pointUrl(activePoint.id);
+      const inactiveUrl = pointUrl(inactivePoint.id);
+      const activePatchUrl = updatePointUrl(activePoint.id);
+      const inactivePatchUrl = updatePointUrl(inactivePoint.id);
       const first = service.toggleStatus(activePoint.id);
       const second = service.toggleStatus(inactivePoint.id);
 
-      httpTesting.expectOne({ method: 'GET', url: activeUrl }).flush(activePoint);
-      httpTesting.expectOne({ method: 'GET', url: inactiveUrl }).flush(inactivePoint);
+      httpTesting.expectOne({ method: 'GET', url: activeUrl }).flush([asSupabaseRow(activePoint)]);
+      httpTesting.expectOne({ method: 'GET', url: inactiveUrl }).flush([asSupabaseRow(inactivePoint)]);
       await Promise.resolve();
 
-      httpTesting.expectOne({ method: 'PATCH', url: activeUrl })
-        .flush({ ...activePoint, isActive: false });
+      httpTesting.expectOne({ method: 'PATCH', url: activePatchUrl })
+        .flush([asSupabaseRow({ ...activePoint, isActive: false })]);
       await first;
       expect(service.loading.toggle()).toBe(true);
 
-      httpTesting.expectOne({ method: 'PATCH', url: inactiveUrl })
-        .flush({ ...inactivePoint, isActive: true });
+      httpTesting.expectOne({ method: 'PATCH', url: inactivePatchUrl })
+        .flush([asSupabaseRow({ ...inactivePoint, isActive: true })]);
       await second;
       expect(service.loading.toggle()).toBe(false);
     });
 
     it('shows a not-found message when the point id does not exist', async () => {
-      const url = `${mockApiUrl}/meeting-points/missing`;
+      const url = pointUrl('missing');
       const pending = service.toggleStatus('missing');
-      httpTesting.expectOne({ method: 'GET', url }).flush(null, {
-        status: 404,
-        statusText: 'Not Found',
-      });
+      httpTesting.expectOne({ method: 'GET', url }).flush([]);
 
       expect(await pending).toBeNull();
       expect(service.error()).toBe('Ponto de encontro não encontrado.');
       expect(service.loading.toggle()).toBe(false);
-      httpTesting.expectNone({ method: 'PATCH', url });
+      httpTesting.expectNone({ method: 'PATCH', url: updatePointUrl('missing') });
     });
 
     it('uses a generic message for internal server errors', async () => {
       await loadPoints([activePoint]);
       const pending = service.toggleStatus(activePoint.id);
-      httpTesting.expectOne({ method: 'PATCH', url: `${mockApiUrl}/meeting-points/${activePoint.id}` })
+      httpTesting.expectOne({ method: 'PATCH', url: updatePointUrl(activePoint.id) })
         .flush({ message: 'Internal database error' }, { status: 500, statusText: 'Internal Server Error' });
 
       expect(await pending).toBeNull();
@@ -327,7 +351,7 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
       const togglePromise = service.toggleStatus(activePoint.id);
 
       httpTesting
-        .expectOne(`${mockApiUrl}/meeting-points/${activePoint.id}`)
+        .expectOne(updatePointUrl(activePoint.id))
         .flush({ message: 'Ponto bloqueado para alteração.' }, {
           status: 422,
           statusText: 'Unprocessable Entity',
@@ -359,7 +383,7 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
         providers: [
           provideHttpClient(),
           provideHttpClientTesting(),
-          { provide: API_URL, useValue: mockApiUrl },
+          { provide: SUPABASE_REST_URL, useValue: mockRestUrl },
           {
             provide: AuthService,
             useValue: {
@@ -376,27 +400,30 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
     it('does not manually attach Authorization header on createPoint or toggleStatus', async () => {
       const createPromise = service.createPoint(newPointPayload);
 
-      const postReq = httpTesting.expectOne(`${mockApiUrl}/meeting-points`);
+      const postReq = httpTesting.expectOne(pointsUrl);
       expect(postReq.request.method).toBe('POST');
+      expect(postReq.request.headers.get('Prefer')).toBe('return=representation');
       expect(postReq.request.headers.has('Authorization')).toBe(false);
-      postReq.flush({
+      postReq.flush([asSupabaseRow({
         ...newPointPayload,
         id: 'point-created',
+        isActive: true,
         createdAt: '2026-11-22T10:00:00.000Z',
-      });
+      })]);
       await createPromise;
 
       const togglePromise = service.toggleStatus('point-created');
 
-      const patchReq = httpTesting.expectOne(`${mockApiUrl}/meeting-points/point-created`);
+      const patchReq = httpTesting.expectOne(updatePointUrl('point-created'));
       expect(patchReq.request.method).toBe('PATCH');
+      expect(patchReq.request.headers.get('Prefer')).toBe('return=representation');
       expect(patchReq.request.headers.has('Authorization')).toBe(false);
-      patchReq.flush({
+      patchReq.flush([asSupabaseRow({
         ...newPointPayload,
         id: 'point-created',
         isActive: false,
         createdAt: '2026-11-22T10:00:00.000Z',
-      });
+      })]);
       await togglePromise;
     });
 
@@ -404,7 +431,7 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
       const createPromise = service.createPoint(newPointPayload);
 
       httpTesting
-        .expectOne(`${mockApiUrl}/meeting-points`)
+        .expectOne(pointsUrl)
         .flush({ message: 'Unauthorized' }, { status: 401, statusText: 'Unauthorized' });
 
       expect(await createPromise).toBeNull();
@@ -416,10 +443,8 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
 });
 
 describe('meeting points API configuration', () => {
-  it('resolves the application API URL for meeting points and wallet', () => {
-    TestBed.configureTestingModule({ providers: appConfig.providers });
-
-    expect(TestBed.inject(API_URL)).toBe('/api');
-    expect(TestBed.inject(WALLET_API_URL)).toBe('/api');
+  it('resolves the Supabase REST base URL from the environment', () => {
+    TestBed.configureTestingModule({});
+    expect(TestBed.inject(SUPABASE_REST_URL)).toBe(`${environment.supabaseUrl}/rest/v1`);
   });
 });

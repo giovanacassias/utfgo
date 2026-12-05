@@ -3,7 +3,7 @@ import { DestroyRef, Injectable, Injector, inject, signal } from '@angular/core'
 import { AuthError, SupabaseClient, User as SupabaseUser } from '@supabase/supabase-js';
 import { Observable, firstValueFrom } from 'rxjs';
 
-import { API_URL } from '../api-url.token';
+import { SUPABASE_REST_URL } from '../supabase-rest-url.token';
 import {
   AuthSession,
   LoginCredentials,
@@ -26,11 +26,30 @@ const SUSPENDED_ACCOUNT_ERROR = 'Sua conta está suspensa.';
 const BANNED_ACCOUNT_ERROR = 'Sua conta está banida.';
 const AUTH_NETWORK_ERROR =
   'Não foi possível concluir a autenticação. Verifique sua conexão e tente novamente.';
+const PROFILE_NOT_FOUND_ERROR = 'Não foi possível carregar o perfil da sua conta.';
+const WALLET_NOT_FOUND_ERROR = 'Não foi possível carregar a carteira da sua conta.';
+
+interface SupabaseUserRow {
+  id: string;
+  email: string;
+  name: string;
+  campus: string;
+  role: User['role'];
+  status: User['status'];
+}
+
+interface SupabaseWalletRow {
+  id: string;
+  user_id: string;
+  token_balance: number;
+  penalty_points: number;
+  updated_at: string;
+}
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly http = inject(HttpClient);
-  private readonly apiUrl = inject(API_URL).replace(/\/+$/, '');
+  private readonly restUrl = inject(SUPABASE_REST_URL).replace(/\/+$/, '');
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   private supabaseClient: SupabaseClient | null = null;
@@ -38,10 +57,15 @@ export class AuthService {
     inject(INSTITUTIONAL_EMAIL_DOMAINS).map((domain) => domain.trim().toLowerCase()),
   );
   private readonly sessionState = signal<AuthSession | null>(null);
+  private readonly pendingAccessToken = signal<string | null>(null);
   private authListenerRegistered = false;
   private restorePromise: Promise<AuthSession | null> | null = null;
 
   readonly session = this.sessionState.asReadonly();
+
+  getRestAccessToken(): string | null {
+    return this.sessionState()?.token ?? this.pendingAccessToken();
+  }
 
   isInstitutionalEmail(email: string): boolean {
     const domain = /^[^\s@]+@([^\s@]+)$/.exec(email.trim().toLowerCase())?.[1];
@@ -104,10 +128,7 @@ export class AuthService {
       throw new Error(AUTH_NETWORK_ERROR);
     }
 
-    return this.syncSessionFromSupabaseUser(signUpResult.data.user, normalizedEmail, accessToken, {
-      name,
-      campus,
-    });
+    return this.syncSessionFromSupabaseUser(signUpResult.data.user, normalizedEmail, accessToken);
   }
 
   async login(credentials: LoginCredentials): Promise<AuthSession> {
@@ -174,6 +195,7 @@ export class AuthService {
 
   clearLocalSession(): void {
     this.sessionState.set(null);
+    this.pendingAccessToken.set(null);
   }
 
   private ensureAuthListener(): void {
@@ -251,79 +273,86 @@ export class AuthService {
     supabaseUser: SupabaseUser | null | undefined,
     email: string,
     accessToken: string,
-    fallbackProfile?: { name: string; campus: string },
   ): Promise<AuthSession> {
-    const user = await this.findOrCreateUser(email, supabaseUser, fallbackProfile);
+    this.pendingAccessToken.set(accessToken);
 
-    if (user.status === 'SUSPENDED') {
-      await this.safeSignOut();
-      this.sessionState.set(null);
-      throw new Error(SUSPENDED_ACCOUNT_ERROR);
+    try {
+      const user = await this.findUser(email, supabaseUser);
+
+      if (user.status === 'SUSPENDED') {
+        await this.safeSignOut();
+        this.sessionState.set(null);
+        throw new Error(SUSPENDED_ACCOUNT_ERROR);
+      }
+
+      if (user.status === 'BANNED') {
+        await this.safeSignOut();
+        this.sessionState.set(null);
+        throw new Error(BANNED_ACCOUNT_ERROR);
+      }
+
+      const wallet = await this.findWallet(user.id);
+      const session: AuthSession = {
+        user,
+        wallet,
+        token: accessToken,
+      };
+      this.sessionState.set(session);
+      return session;
+    } finally {
+      this.pendingAccessToken.set(null);
     }
-
-    if (user.status === 'BANNED') {
-      await this.safeSignOut();
-      this.sessionState.set(null);
-      throw new Error(BANNED_ACCOUNT_ERROR);
-    }
-
-    const wallet = await this.findOrCreateWallet(user.id);
-    const session: AuthSession = {
-      user,
-      wallet,
-      token: accessToken,
-    };
-    this.sessionState.set(session);
-    return session;
   }
 
-  private async findOrCreateUser(
+  private async findUser(
     email: string,
     supabaseUser: SupabaseUser | null | undefined,
-    fallbackProfile?: { name: string; campus: string },
   ): Promise<User> {
-    const users = await this.requestJson(
-      this.http.get<User[]>(`${this.apiUrl}/users?email=${encodeURIComponent(email)}`),
-    );
-
-    if (users[0]) {
-      return users[0];
+    const userId = supabaseUser?.id;
+    if (!userId) {
+      throw new Error(PROFILE_NOT_FOUND_ERROR);
     }
 
-    const metadata = (supabaseUser?.user_metadata ?? {}) as Record<string, unknown>;
-    const metadataName = typeof metadata['name'] === 'string' ? metadata['name'].trim() : '';
-    const metadataCampus = typeof metadata['campus'] === 'string' ? metadata['campus'].trim() : '';
+    const users = await this.requestJson(
+      this.http.get<SupabaseUserRow[]>(
+        `${this.restUrl}/users?id=eq.${encodeURIComponent(userId)}&select=id,email,name,campus,role,status&limit=1`,
+      ),
+    );
 
-    const newUser: User = {
-      id: supabaseUser?.id || crypto.randomUUID(),
-      name: fallbackProfile?.name || metadataName || email.split('@')[0],
-      email,
-      campus: fallbackProfile?.campus || metadataCampus || 'UTFPR',
-      role: 'PASSENGER',
-      status: 'ACTIVE',
+    const row = users[0];
+    if (!row || row.email.toLowerCase() !== email) {
+      throw new Error(PROFILE_NOT_FOUND_ERROR);
+    }
+
+    return {
+      id: row.id,
+      email: row.email,
+      name: row.name,
+      campus: row.campus,
+      role: row.role,
+      status: row.status,
     };
-
-    return this.requestJson(this.http.post<User>(`${this.apiUrl}/users`, newUser));
   }
 
-  private async findOrCreateWallet(userId: string): Promise<Wallet> {
+  private async findWallet(userId: string): Promise<Wallet> {
     const wallets = await this.requestJson(
-      this.http.get<Wallet[]>(`${this.apiUrl}/wallets?userId=${encodeURIComponent(userId)}`),
+      this.http.get<SupabaseWalletRow[]>(
+        `${this.restUrl}/wallets?user_id=eq.${encodeURIComponent(userId)}&select=id,user_id,token_balance,penalty_points,updated_at&limit=1`,
+      ),
     );
 
-    if (wallets[0]) {
-      return wallets[0];
+    const row = wallets[0];
+    if (!row) {
+      throw new Error(WALLET_NOT_FOUND_ERROR);
     }
 
-    const newWallet: Wallet = {
-      id: `wallet-${userId}`,
-      userId,
-      tokenBalance: 0,
-      penaltyPoints: 0,
-      updatedAt: new Date().toISOString(),
+    return {
+      id: row.id,
+      userId: row.user_id,
+      tokenBalance: row.token_balance,
+      penaltyPoints: row.penalty_points,
+      updatedAt: row.updated_at,
     };
-
-    return this.requestJson(this.http.post<Wallet>(`${this.apiUrl}/wallets`, newWallet));
   }
 
   private async requestJson<T>(request$: Observable<T>): Promise<T> {
@@ -336,7 +365,7 @@ export class AuthService {
 
   private async safeSignOut(): Promise<void> {
     try {
-      await this.getSupabase().auth.signOut();
+      await this.getSupabase().auth.signOut({ scope: 'local' });
     } catch {
       // Garante limpeza da sessão local mesmo se a chamada remota falhar.
     }

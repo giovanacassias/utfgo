@@ -1,19 +1,21 @@
-import { HttpInterceptorFn, HttpRequest, provideHttpClient, withInterceptors } from '@angular/common/http';
 import {
-  HttpTestingController,
-  provideHttpClientTesting,
-  TestRequest,
-} from '@angular/common/http/testing';
+  HttpInterceptorFn,
+  HttpRequest,
+  provideHttpClient,
+  withInterceptors,
+} from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { vi } from 'vitest';
 
-import { WALLET_API_URL } from '../../../../app.config';
+import { SUPABASE_REST_URL } from '../../../../core/supabase-rest-url.token';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { AuthSession } from '../../../../core/models/auth.model';
 import { Order, Payment, User, Wallet } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
+import { flushWalletLoad } from '../../testing/wallet-test-helpers';
 import { CardPaymentPage } from './card-payment.page';
 
 const AUTH_USER_ID = 'user-42';
@@ -31,10 +33,9 @@ function publicFileExists(src: string): boolean {
   return [`${cwd}/public/${src}`, `${cwd}/apps/web/public/${src}`].some((path) => existsSync(path));
 }
 
-const API = 'http://api.utfgo.test';
-const MSG_OFFLINE =
-  'Não foi possível conectar ao servidor da carteira. Verifique sua conexão e tente novamente.';
-const MSG_NAV = 'Não foi possível abrir a próxima tela. Volte ao Cofrinho para ver o seu pedido.';
+const API = 'http://api.utfgo.test/rest/v1';
+const MSG_PAYMENT_UNAVAILABLE =
+  'As opera\u00e7\u00f5es de pagamento n\u00e3o est\u00e3o dispon\u00edveis nesta etapa.';
 
 // Bait values (RNF06): they must never leave the component.
 const BAIT_NUMBER = '4111111111111111';
@@ -136,7 +137,7 @@ describe('CardPaymentPage', () => {
         provideRouter([]),
         provideHttpClient(withInterceptors([capture])),
         provideHttpClientTesting(),
-        { provide: WALLET_API_URL, useValue: API },
+        { provide: SUPABASE_REST_URL, useValue: API },
         { provide: AuthService, useValue: { session: session.asReadonly() } },
       ],
     });
@@ -184,12 +185,15 @@ describe('CardPaymentPage', () => {
     }
 
     const load = service.loadWalletData();
-    const url = (path: string) => (req: { method: string; url: string }) =>
-      req.method === 'GET' && req.url === `${API}${path}`;
-    httpMock.expectOne(url(`/users/${AUTH_USER_ID}`)).flush(options.user ?? activeUser);
-    httpMock.expectOne(url('/wallets')).flush([baseWallet]);
-    httpMock.expectOne(url('/orders')).flush(options.orders ?? [pendingOrder]);
-    httpMock.expectOne(url('/payments')).flush(options.payments ?? [cardPayment]);
+    await flushWalletLoad(
+      httpMock,
+      API,
+      AUTH_USER_ID,
+      options.user ?? activeUser,
+      baseWallet,
+      options.orders ?? [pendingOrder],
+      options.payments ?? [cardPayment],
+    );
     await load;
     captured.length = 0;
 
@@ -200,25 +204,16 @@ describe('CardPaymentPage', () => {
     fixture.detectChanges();
   }
 
-  function patch(path: string): TestRequest {
-    return httpMock.expectOne((req) => req.method === 'PATCH' && req.url === `${API}${path}`);
-  }
-
-  function post(path: string): TestRequest {
-    return httpMock.expectOne((req) => req.method === 'POST' && req.url === `${API}${path}`);
-  }
-
   function one<T extends HTMLElement>(selector: string): T {
     return element.querySelector<T>(selector) as T;
   }
 
   const payButton = () => one<HTMLButtonElement>('[data-pay]');
-  const failButton = () => one<HTMLButtonElement>('[data-refuse]');
-  const cancelButton = () => one<HTMLButtonElement>('[data-cancel]');
 
   type Field = 'holder' | 'number' | 'expiry' | 'cvv';
   const input = (field: Field) => one<HTMLInputElement>(`#card-${field}`);
-  const fieldError = (field: Field) => element.querySelector<HTMLElement>(`[data-field-error="${field}"]`);
+  const fieldError = (field: Field) =>
+    element.querySelector<HTMLElement>(`[data-field-error="${field}"]`);
 
   function type(field: Field, value: string): void {
     const control = input(field);
@@ -239,20 +234,6 @@ describe('CardPaymentPage', () => {
     type('cvv', BAIT_CVV);
   }
 
-  async function flushApproval(paymentId = 'pay-1', orderId = 'order-9'): Promise<void> {
-    patch(`/payments/${paymentId}`).flush({
-      ...cardPayment,
-      id: paymentId,
-      status: 'PAID',
-      paidAt: '2026-11-21T12:00:00.000Z',
-    });
-    await tick();
-    patch(`/orders/${orderId}`).flush({ ...pendingOrder, id: orderId, status: 'COMPLETED' });
-    await tick();
-    patch('/wallets/wallet-1').flush({ ...baseWallet, tokenBalance: 15 });
-    await settle();
-  }
-
   describe('opening', () => {
     it('starts clean: no values, no errors, no red, Pay disabled', async () => {
       await render();
@@ -268,123 +249,47 @@ describe('CardPaymentPage', () => {
       expect(navigate).not.toHaveBeenCalled();
     });
 
-    it('creates Order + Payment (CREDIT_CARD) when there is a draft and no active order', async () => {
+    it('keeps order and payment creation unavailable for a new draft', async () => {
       await render({ draft: 5, orders: [], payments: [] });
 
+      expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+        MSG_PAYMENT_UNAVAILABLE,
+      );
       expect(payButton().disabled).toBe(true);
-      const orderRequest = post('/orders');
-      expect(orderRequest.request.body).toMatchObject({
-        tokensCount: 5,
-        amountCents: 1000,
-        status: 'PENDING',
-      });
-      orderRequest.flush({ ...pendingOrder, id: 'order-new' });
-      await tick();
-      const paymentRequest = post('/payments');
-      expect(paymentRequest.request.body).toMatchObject({
-        orderId: 'order-new',
-        method: 'CREDIT_CARD',
-        status: 'PENDING',
-      });
-      paymentRequest.flush({ ...cardPayment, id: 'pay-new', orderId: 'order-new' });
-      await settle();
-
       expect(navigate).not.toHaveBeenCalled();
-      fillValid();
-      expect(payButton().disabled).toBe(false);
-      payButton().click();
-      await tick();
-      await flushApproval('pay-new', 'order-new');
-      expect(navigate).toHaveBeenCalledWith(['/cofrinho/aprovado']);
+      httpMock.expectNone((req) => req.method !== 'GET');
     });
 
-    it('with an active PENDING order and no card payment, creates only a Payment for that order', async () => {
-      await render({ payments: [] });
+    it('does not create a card payment for an existing pending order', async () => {
+      await render({ orders: [pendingOrder], payments: [] });
 
-      httpMock.expectNone((req) => req.method === 'POST' && req.url === `${API}/orders`);
-      const request = post('/payments');
-      expect(request.request.body).toMatchObject({ orderId: 'order-9', method: 'CREDIT_CARD' });
-      request.flush({ ...cardPayment, id: 'pay-2' });
-      await settle();
-
-      fillValid();
-      payButton().click();
-      await tick();
-      await flushApproval('pay-2');
-      expect(navigate).toHaveBeenCalledWith(['/cofrinho/aprovado']);
+      expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+        MSG_PAYMENT_UNAVAILABLE,
+      );
+      expect(navigate).not.toHaveBeenCalled();
+      httpMock.expectNone((req) => req.method !== 'GET');
     });
 
-    it('with an active PENDING order whose payment is a PENDING Pix, creates a card Payment', async () => {
-      await render({ payments: [{ ...cardPayment, id: 'pay-pix', method: 'PIX' }] });
-
-      const request = post('/payments');
-      expect(request.request.body).toMatchObject({ method: 'CREDIT_CARD' });
-      request.flush({ ...cardPayment, id: 'pay-2' });
-      await settle();
-    });
-
-    it('reuses an active PENDING CREDIT_CARD payment: no Order and no Payment is created', async () => {
+    it('reuses an existing pending card payment without a request', async () => {
       await render();
 
-      httpMock.expectNone((req) => req.method === 'POST');
-      httpMock.expectNone((req) => req.method === 'GET');
-      fillValid();
-      expect(payButton().disabled).toBe(false);
-      expect(failButton().disabled).toBe(false);
+      expect(element.querySelector('[data-error][role="alert"]')).toBeNull();
+      expect(payButton().disabled).toBe(true);
+      httpMock.expectNone((req) => req.method !== 'GET');
     });
 
-    it('without draft and without active order redirects to /cofrinho/comprar and renders nothing', async () => {
+    it('without draft and without active order redirects to /cofrinho/comprar', async () => {
       await render({ activeOrderId: null, orders: [], payments: [] });
 
-      expect(navigate).toHaveBeenCalledTimes(1);
       expect(navigate).toHaveBeenCalledWith(['/cofrinho/comprar']);
-      expect(element.querySelector('form')).toBeNull();
-      expect(element.querySelector('[data-pay]')).toBeNull();
-      httpMock.expectNone((req) => req.method === 'POST');
+      httpMock.expectNone((req) => req.method !== 'GET');
     });
 
     it('with an active order that is not PENDING redirects to /cofrinho', async () => {
-      await render({
-        orders: [{ ...pendingOrder, status: 'COMPLETED' }],
-        payments: [{ ...cardPayment, status: 'PAID' }],
-      });
+      await render({ orders: [{ ...pendingOrder, status: 'COMPLETED' }] });
 
       expect(navigate).toHaveBeenCalledWith(['/cofrinho']);
-      expect(element.querySelector('form')).toBeNull();
-      httpMock.expectNone((req) => req.method === 'POST');
-    });
-
-    it('creation failure: shows the service message with "Tentar novamente", locks Pay/Refuse, retry creates', async () => {
-      await render({ draft: 5, orders: [], payments: [] });
-
-      post('/orders').error(new ProgressEvent('error'));
-      await settle();
-
-      const alert = element.querySelector<HTMLElement>('[data-error][role="alert"]');
-      expect(alert?.textContent).toContain(MSG_OFFLINE);
-      expect(payButton().disabled).toBe(true);
-      expect(failButton().disabled).toBe(true);
-      expect(navigate).not.toHaveBeenCalled();
-      const retry = one<HTMLButtonElement>('[data-retry]');
-      expect(retry.textContent?.trim()).toBe('Tentar novamente');
-
-      type('holder', BAIT_HOLDER);
-      retry.click();
-      fixture.detectChanges();
-      post('/orders').flush({ ...pendingOrder, id: 'order-new' });
-      await tick();
-      post('/payments').flush({ ...cardPayment, id: 'pay-new', orderId: 'order-new' });
-      await settle();
-
-      expect(element.querySelector('[data-error]')).toBeNull();
-      expect(input('holder').value).toBe(BAIT_HOLDER);
-      fillValid();
-      expect(payButton().disabled).toBe(false);
-    });
-
-    it('does not reload wallet data (no GET requests)', async () => {
-      await render();
-      httpMock.expectNone((req) => req.method === 'GET');
+      httpMock.expectNone((req) => req.method !== 'GET');
     });
   });
 
@@ -402,7 +307,11 @@ describe('CardPaymentPage', () => {
       { field: 'number', value: '', message: 'Informe o número do cartão.' },
       { field: 'number', value: '4111a11111111111', message: 'Digite apenas números.' },
       { field: 'number', value: '4111 1111', message: 'O número do cartão deve ter 16 dígitos.' },
-      { field: 'number', value: '41111111111111111', message: 'O número do cartão deve ter 16 dígitos.' },
+      {
+        field: 'number',
+        value: '41111111111111111',
+        message: 'O número do cartão deve ter 16 dígitos.',
+      },
       { field: 'number', value: '4111111111111111', message: null },
       { field: 'number', value: '4111 1111 1111 1111', message: null },
       { field: 'number', value: '4111-1111-1111-1111', message: null },
@@ -536,421 +445,83 @@ describe('CardPaymentPage', () => {
   });
 
   describe('pay', () => {
-    it('shows "Pagar R$ 10,00" and the order summary', async () => {
+    it('shows the order summary and keeps Pay disabled while the form is invalid', async () => {
       await render();
 
-      expect(payButton().textContent?.trim()).toBe('Pagar R$ 10,00');
-      expect(payButton().className).toContain('bg-primary');
+      expect(payButton().textContent).toContain('Pagar R$ 10,00');
       expect(element.textContent).toContain('5 fichas');
-      expect(element.textContent).toContain('R$ 2,00');
-      expect(element.textContent).toContain('R$ 10,00');
-      expect(element.textContent).toContain('à vista (1x)');
-      expect(one('[data-back]').getAttribute('href')).toBe('/cofrinho/pagamento');
-      expect(element.textContent).toContain('Pague com cartão de crédito');
-    });
-
-    it('keeps Pay disabled while the form is invalid', async () => {
-      await render();
-
-      type('holder', BAIT_HOLDER);
-      type('number', BAIT_NUMBER);
-      type('expiry', '10/26');
-      type('cvv', BAIT_CVV);
-
       expect(payButton().disabled).toBe(true);
+      httpMock.expectNone((req) => req.method !== 'GET');
     });
 
-    it('pay() refuses invalid data: marks every field, shows every error, calls nothing', async () => {
+    it('valid card data is not sent when payment confirmation is unavailable', async () => {
       await render();
-      const confirm = vi.spyOn(service, 'confirmPayment');
+      fillValid();
 
       await fixture.componentInstance.pay();
-      fixture.detectChanges();
-
-      expect(confirm).not.toHaveBeenCalled();
-      httpMock.expectNone((req) => req.method === 'PATCH');
-      expect(navigate).not.toHaveBeenCalled();
-      for (const field of ['holder', 'number', 'expiry', 'cvv'] as const) {
-        expect(fieldError(field)).not.toBeNull();
-        expect(input(field).getAttribute('aria-invalid')).toBe('true');
-      }
-    });
-
-    it('a submit event (Enter) with an invalid form is refused the same way', async () => {
-      await render();
-      const confirm = vi.spyOn(service, 'confirmPayment');
-
-      one<HTMLFormElement>('form').dispatchEvent(new Event('submit'));
-      await tick();
-      fixture.detectChanges();
-
-      expect(confirm).not.toHaveBeenCalled();
-      expect(fieldError('holder')).not.toBeNull();
-    });
-
-    it('a submit event with a valid form pays (Enter goes through the same function)', async () => {
-      await render();
-      fillValid();
-
-      one<HTMLFormElement>('form').dispatchEvent(new Event('submit'));
-      await tick();
-      await flushApproval();
-
-      expect(navigate).toHaveBeenCalledWith(['/cofrinho/aprovado']);
-    });
-
-    it('valid form: calls confirmPayment ONLY with the payment id and navigates only after true', async () => {
-      await render();
-      const confirm = vi.spyOn(service, 'confirmPayment');
-      fillValid();
-
-      payButton().click();
-      fixture.detectChanges();
-      expect(payButton().disabled).toBe(true);
-      expect(payButton().textContent?.trim()).toBe('Processando pagamento...');
-      expect(confirm).toHaveBeenCalledTimes(1);
-      expect(confirm.mock.calls[0]).toEqual(['pay-1']);
-
-      patch('/payments/pay-1').flush({ ...cardPayment, status: 'PAID', paidAt: '2026-11-21T12:00:00.000Z' });
-      await tick();
-      expect(navigate).not.toHaveBeenCalled();
-      patch('/orders/order-9').flush({ ...pendingOrder, status: 'COMPLETED' });
-      await tick();
-      patch('/wallets/wallet-1').flush({ ...baseWallet, tokenBalance: 15 });
       await settle();
 
-      expect(navigate).toHaveBeenCalledTimes(1);
-      expect(navigate).toHaveBeenCalledWith(['/cofrinho/aprovado']);
-      expect(service.wallet()?.tokenBalance).toBe(15);
-    });
-
-    it('clears the form only on success (values gone after approving)', async () => {
-      await render();
-      fillValid();
-
-      payButton().click();
-      await tick();
-      await flushApproval();
-
-      for (const field of ['holder', 'number', 'expiry', 'cvv'] as const) {
-        expect(input(field).value).toBe('');
-      }
-    });
-
-    it('double click: a single request reaches the service, shared lock across all actions', async () => {
-      await render();
-      fillValid();
-
-      payButton().click();
-      await fixture.componentInstance.pay();
-      await fixture.componentInstance.simulateRefusal();
-      await fixture.componentInstance.cancel();
-      payButton().click();
-      fixture.detectChanges();
-
-      httpMock.expectNone((req) => req.url.includes('/orders/'));
-      const request = patch('/payments/pay-1');
-      expect(request.request.body).toMatchObject({ status: 'PAID' });
-      request.flush({ ...cardPayment, status: 'PAID' });
-      await tick();
-      patch('/orders/order-9').flush({ ...pendingOrder, status: 'COMPLETED' });
-      await tick();
-      patch('/wallets/wallet-1').flush({ ...baseWallet, tokenBalance: 15 });
-      await settle();
-
-      expect(navigate).toHaveBeenCalledTimes(1);
-    });
-
-    it('network error: shows the service message, does not navigate, keeps the 4 fields, retry approves', async () => {
-      await render();
-      fillValid();
-
-      payButton().click();
-      patch('/payments/pay-1').error(new ProgressEvent('error'));
-      await settle();
-
-      expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(MSG_OFFLINE);
-      expect(navigate).not.toHaveBeenCalled();
-      expect(input('holder').value).toBe(BAIT_HOLDER);
+      expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+        MSG_PAYMENT_UNAVAILABLE,
+      );
       expect(input('number').value).toBe(BAIT_NUMBER);
-      expect(input('expiry').value).toBe(BAIT_EXPIRY);
       expect(input('cvv').value).toBe(BAIT_CVV);
-      expect(element.querySelector('form')).not.toBeNull();
-      expect(payButton().disabled).toBe(false);
-
-      one<HTMLButtonElement>('[data-retry]').click();
-      fixture.detectChanges();
-      await flushApproval();
-
-      expect(navigate).toHaveBeenCalledWith(['/cofrinho/aprovado']);
-    });
-
-    it('partial failure (Order write fails): compensation message, fields kept, no navigation, retry approves', async () => {
-      await render();
-      fillValid();
-
-      payButton().click();
-      patch('/payments/pay-1').flush({ ...cardPayment, status: 'PAID' });
-      await tick();
-      patch('/orders/order-9').error(new ProgressEvent('error'));
-      await tick();
-      patch('/payments/pay-1').flush({ ...cardPayment, status: 'PENDING' });
-      await settle();
-
-      expect(element.querySelector('[data-error][role="alert"]')).not.toBeNull();
       expect(navigate).not.toHaveBeenCalled();
       expect(service.wallet()?.tokenBalance).toBe(10);
-      expect(input('number').value).toBe(BAIT_NUMBER);
-      expect(input('cvv').value).toBe(BAIT_CVV);
-
-      one<HTMLButtonElement>('[data-retry]').click();
-      fixture.detectChanges();
-      await flushApproval();
-
-      expect(navigate).toHaveBeenCalledWith(['/cofrinho/aprovado']);
+      httpMock.expectNone((req) => req.method !== 'GET');
     });
   });
 
   describe('refuse (sandbox) and cancel', () => {
-    it('refuse does not need a valid form: calls failPayment, goes to /cofrinho/falha, balance intact', async () => {
+    it('keeps the sandbox explanation and the cancel styling', async () => {
       await render();
-      const fail = vi.spyOn(service, 'failPayment');
 
-      expect(failButton().disabled).toBe(false);
-      failButton().click();
-      fixture.detectChanges();
-      const request = patch('/payments/pay-1');
-      expect(request.request.body).toEqual({ status: 'FAILED' });
-      expect(navigate).not.toHaveBeenCalled();
-      request.flush({ ...cardPayment, status: 'FAILED' });
-      await settle();
-
-      expect(fail.mock.calls[0]).toEqual(['pay-1']);
-      expect(navigate).toHaveBeenCalledTimes(1);
-      expect(navigate).toHaveBeenCalledWith(['/cofrinho/falha']);
-      expect(service.wallet()?.tokenBalance).toBe(10);
-      httpMock.expectNone((req) => req.url.includes('/wallets') && req.method === 'PATCH');
+      expect(one('[data-sandbox]').textContent).toContain('Ambiente de teste (sandbox)');
+      expect(one('[data-sandbox]').className).toContain('border-dashed');
+      expect(one('[data-cancel]').className).not.toContain('bg-danger');
+      httpMock.expectNone((req) => req.method !== 'GET');
     });
 
-    it('refuse sits inside the sandbox box (grey, dashed); cancel does not', async () => {
+    it('reports refusal and cancellation unavailable without writing or navigating', async () => {
       await render();
 
-      const sandbox = one('[data-sandbox]');
-      expect(sandbox.textContent).toContain('Ambiente de teste (sandbox)');
-      expect(sandbox.className).toContain('border-dashed');
-      expect(sandbox.className).toContain('bg-surface-muted');
-      expect(sandbox.contains(failButton())).toBe(true);
-      expect(failButton().textContent).toContain('Simular cartão recusado');
-      expect(sandbox.contains(cancelButton())).toBe(false);
-    });
-
-    it('cancel does not need a valid form: calls cancelOrder, goes to /cofrinho, no confirmation', async () => {
-      await render();
-      const cancel = vi.spyOn(service, 'cancelOrder');
-
-      expect(cancelButton().textContent).toContain('Cancelar pedido');
-      expect(cancelButton().className).toContain('border-danger');
-      expect(cancelButton().className).toContain('text-danger');
-      cancelButton().click();
-      fixture.detectChanges();
-      const request = patch('/orders/order-9');
-      expect(request.request.body).toEqual({ status: 'CANCELLED' });
-      request.flush({ ...pendingOrder, status: 'CANCELLED' });
-      await settle();
-
-      expect(cancel.mock.calls[0]).toEqual(['order-9']);
-      expect(navigate).toHaveBeenCalledTimes(1);
-      expect(navigate).toHaveBeenCalledWith(['/cofrinho']);
-      expect(service.wallet()?.tokenBalance).toBe(10);
-    });
-
-    it('network error on refuse: "Tentar novamente" repeats failPayment (not pay) and fields stay', async () => {
-      await render();
-      type('holder', BAIT_HOLDER);
-
-      failButton().click();
-      patch('/payments/pay-1').error(new ProgressEvent('error'));
-      await settle();
-      expect(navigate).not.toHaveBeenCalled();
-      expect(input('holder').value).toBe(BAIT_HOLDER);
-
-      one<HTMLButtonElement>('[data-retry]').click();
-      fixture.detectChanges();
-      const request = patch('/payments/pay-1');
-      expect(request.request.body).toEqual({ status: 'FAILED' });
-      request.flush({ ...cardPayment, status: 'FAILED' });
-      await settle();
-
-      expect(navigate).toHaveBeenCalledWith(['/cofrinho/falha']);
-    });
-
-    it('network error on cancel: "Tentar novamente" repeats cancelOrder', async () => {
-      await render();
-
-      cancelButton().click();
-      patch('/orders/order-9').error(new ProgressEvent('error'));
-      await settle();
-      expect(navigate).not.toHaveBeenCalled();
-      expect(element.querySelector('[data-error]')?.textContent).toContain(MSG_OFFLINE);
-
-      one<HTMLButtonElement>('[data-retry]').click();
-      fixture.detectChanges();
-      patch('/orders/order-9').flush({ ...pendingOrder, status: 'CANCELLED' });
-      await settle();
-
-      expect(navigate).toHaveBeenCalledWith(['/cofrinho']);
-    });
-  });
-
-  describe('after a successful action (page must not vanish) and navigation failure', () => {
-    it('keeps the content while navigation is pending', async () => {
-      await render();
-      navigate.mockReturnValue(new Promise<boolean>(() => undefined));
-      fillValid();
-
-      payButton().click();
-      await tick();
-      await flushApproval();
-
-      expect(element.querySelector('form')).not.toBeNull();
-      expect(element.querySelector('[data-pay]')).not.toBeNull();
-      expect(element.querySelector('[data-cancel]')).not.toBeNull();
-      expect(element.querySelector('[data-refuse]')).not.toBeNull();
-    });
-
-    async function approveAndExpectNavigationFailure(): Promise<void> {
-      fillValid();
-      payButton().click();
-      await tick();
-      await flushApproval();
-
-      expect(navigate).toHaveBeenCalledTimes(1);
-      expect(element.querySelector('form')).not.toBeNull();
-      const alert = element.querySelector<HTMLElement>('[data-navigation-error][role="alert"]');
-      expect(alert?.textContent).toContain(MSG_NAV);
-      const back = alert?.querySelector<HTMLAnchorElement>('a[data-back-to-wallet]');
-      expect(back?.getAttribute('href')).toBe('/cofrinho');
-      expect(back?.className).toContain('min-h-11');
-      expect(element.querySelector('[data-error]')).toBeNull();
-      expect(element.querySelector('[data-retry]')).toBeNull();
-    }
-
-    it('navigate resolving false shows the navigation alert', async () => {
-      await render();
-      navigate.mockResolvedValue(false);
-      await approveAndExpectNavigationFailure();
-    });
-
-    it('navigate rejecting shows the navigation alert', async () => {
-      await render();
-      navigate.mockRejectedValue(new Error('Cannot match any routes'));
-      await approveAndExpectNavigationFailure();
-    });
-
-    it('does not act twice after the navigation failure', async () => {
-      await render();
-      navigate.mockResolvedValue(false);
-      await approveAndExpectNavigationFailure();
-
-      await fixture.componentInstance.pay();
-      await fixture.componentInstance.cancel();
       await fixture.componentInstance.simulateRefusal();
       await settle();
+      expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+        MSG_PAYMENT_UNAVAILABLE,
+      );
+      await fixture.componentInstance.cancel();
+      await settle();
 
-      httpMock.expectNone((req) => req.method === 'PATCH');
-      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+        MSG_PAYMENT_UNAVAILABLE,
+      );
+      expect(service.orders()[0].status).toBe('PENDING');
+      expect(service.payments()[0].status).toBe('PENDING');
+      expect(navigate).not.toHaveBeenCalled();
+      httpMock.expectNone((req) => req.method !== 'GET');
     });
   });
 
   describe('privacy (RNF06)', () => {
-    const baits: (string | RegExp)[] = [
-      BAIT_NUMBER,
-      BAIT_HOLDER,
-      BAIT_EXPIRY,
-      /(?<!\d)123(?!\d)/,
-    ];
-
-    function expectNoBait(text: string): void {
-      for (const bait of baits) {
-        if (typeof bait === 'string') {
-          expect(text).not.toContain(bait);
-        } else {
-          expect(text).not.toMatch(bait);
-        }
-      }
-    }
-
-    async function runAndScan(action: () => Promise<void>): Promise<void> {
+    it('card fields never leave the page when payment mutations are unavailable', async () => {
       await render();
-      const serviceSpies: { mock: { calls: unknown[][] } }[] = [];
-      const methods = [
-        'confirmPayment',
-        'failPayment',
-        'cancelOrder',
-        'createPaymentForOrder',
-        'createOrderAndPayment',
-        'loadWalletData',
-        'setDraftTokensCount',
-        'selectActiveOrder',
-      ] as const;
-      for (const method of methods) {
-        const spy = vi.spyOn(service, method);
-        serviceSpies.push(spy as unknown as { mock: { calls: unknown[][] } });
-      }
-      const consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) =>
-        vi.spyOn(console, level).mockImplementation(() => undefined),
-      );
-      const localKeys = Object.keys(localStorage);
-      const sessionKeys = Object.keys(sessionStorage);
-
       fillValid();
-      await action();
+      await fixture.componentInstance.pay();
+      await fixture.componentInstance.simulateRefusal();
+      await fixture.componentInstance.cancel();
 
-      const serviceCalls = serviceSpies.map((spy) => spy.mock.calls);
-      expectNoBait(JSON.stringify(serviceCalls));
-      expect(serviceCalls.flat().length).toBeGreaterThan(0);
-      expect(captured.length).toBeGreaterThan(0);
-      expectNoBait(JSON.stringify(captured));
-      expectNoBait(JSON.stringify(navigate.mock.calls));
-      expect(Object.keys(localStorage)).toEqual(localKeys);
-      expect(Object.keys(sessionStorage)).toEqual(sessionKeys);
-      expectNoBait(JSON.stringify({ ...localStorage }));
-      expectNoBait(JSON.stringify({ ...sessionStorage }));
-      for (const spy of consoleSpies) {
-        expect(spy).not.toHaveBeenCalled();
-      }
-    }
-
-    it('approving: bait values appear in no request, service call, navigation, storage or console', async () => {
-      await runAndScan(async () => {
-        payButton().click();
-        await tick();
-        await flushApproval();
+      const text = JSON.stringify({
+        captured,
+        navigation: navigate.mock.calls,
+        localStorage: { ...localStorage },
+        sessionStorage: { ...sessionStorage },
       });
-    });
-
-    it('refusing with the form filled leaks nothing', async () => {
-      await runAndScan(async () => {
-        failButton().click();
-        patch('/payments/pay-1').flush({ ...cardPayment, status: 'FAILED' });
-        await settle();
-      });
-    });
-
-    it('cancelling with the form filled leaks nothing', async () => {
-      await runAndScan(async () => {
-        cancelButton().click();
-        patch('/orders/order-9').flush({ ...pendingOrder, status: 'CANCELLED' });
-        await settle();
-      });
-    });
-
-    it('a failed approve with the form filled leaks nothing', async () => {
-      await runAndScan(async () => {
-        payButton().click();
-        patch('/payments/pay-1').error(new ProgressEvent('error'));
-        await settle();
-      });
+      expect(text).not.toContain(BAIT_NUMBER);
+      expect(text).not.toContain(BAIT_CVV);
+      expect(text).not.toContain(BAIT_EXPIRY);
+      expect(text).not.toContain(BAIT_HOLDER);
+      httpMock.expectNone((req) => req.method !== 'GET');
     });
   });
 
