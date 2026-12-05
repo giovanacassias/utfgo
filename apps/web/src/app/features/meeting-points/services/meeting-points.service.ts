@@ -1,7 +1,7 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { catchError, firstValueFrom, map, Observable, of } from 'rxjs';
-import { API_URL } from '../../../core/api-url.token';
+import { SUPABASE_REST_URL } from '../../../core/api-url.token';
 import { CreateMeetingPointPayload, MeetingPoint } from '../models/meeting-point.model';
 
 export const DUPLICATE_MEETING_POINT_ERROR =
@@ -13,6 +13,17 @@ const TOGGLE_ERROR = 'Não foi possível atualizar o status do ponto de encontro
 const NOT_FOUND_ERROR = 'Ponto de encontro não encontrado.';
 const NETWORK_ERROR =
   'Não foi possível conectar ao servidor de pontos de encontro. Verifique sua conexão e tente novamente.';
+const RETURN_REPRESENTATION_HEADERS = new HttpHeaders({ Prefer: 'return=representation' });
+
+interface SupabaseMeetingPoint {
+  id: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  is_active: boolean;
+  created_at: string;
+}
 
 export interface MeetingPointDetails {
   point: MeetingPoint | null;
@@ -23,8 +34,7 @@ export interface MeetingPointDetails {
 @Injectable({ providedIn: 'root' })
 export class MeetingPointsService {
   private readonly http = inject(HttpClient);
-  // TODO #2: Replace the shared json-server base URL and REST calls with NestJS meeting-points endpoints.
-  private readonly apiUrl = inject(API_URL).replace(/\/+$/, '');
+  private readonly tableUrl = `${inject(SUPABASE_REST_URL).replace(/\/+$/, '')}/meeting_points`;
 
   private readonly _points = signal<MeetingPoint[]>([]);
   private readonly _loadingLoad = signal<boolean>(false);
@@ -49,9 +59,10 @@ export class MeetingPointsService {
     this._error.set(null);
 
     try {
-      // TODO #2: Replace json-server GET with the NestJS meeting-points listing endpoint.
       const points = await firstValueFrom(
-        this.http.get<MeetingPoint[]>(`${this.apiUrl}/meeting-points`),
+        this.http
+          .get<SupabaseMeetingPoint[]>(`${this.tableUrl}?select=*`)
+          .pipe(map((rows) => rows.map((row) => this.fromSupabase(row)))),
       );
 
       this._points.set(points);
@@ -63,8 +74,7 @@ export class MeetingPointsService {
   }
 
   loadPoint(id: string): Observable<MeetingPointDetails> {
-    const url = `${this.apiUrl}/meeting-points/${encodeURIComponent(id)}`;
-    return this.http.get<MeetingPoint>(url).pipe(
+    return this.getPointById(id).pipe(
       map((point) => {
         this.storePoint(point);
         return { point, error: null };
@@ -96,12 +106,20 @@ export class MeetingPointsService {
     this._error.set(null);
 
     try {
-      // TODO #2: Replace json-server POST with the NestJS meeting-points creation endpoint.
       const created = await firstValueFrom(
-        this.http.post<MeetingPoint>(`${this.apiUrl}/meeting-points`, {
-          ...payload,
-          isActive: true,
-        }),
+        this.http
+          .post<SupabaseMeetingPoint[]>(
+            `${this.tableUrl}?select=*`,
+            {
+              name: payload.name,
+              address: payload.address,
+              latitude: payload.latitude,
+              longitude: payload.longitude,
+              is_active: true,
+            },
+            { headers: RETURN_REPRESENTATION_HEADERS },
+          )
+          .pipe(map((rows) => this.fromSupabase(this.requireRow(rows)))),
       );
 
       this._points.update((current) => [created, ...current]);
@@ -116,18 +134,22 @@ export class MeetingPointsService {
 
   /** Toggles isActive through PATCH, replacing the list item with the server response (no physical deletion). */
   async toggleStatus(id: string): Promise<MeetingPoint | null> {
-    const url = `${this.apiUrl}/meeting-points/${encodeURIComponent(id)}`;
     this.pendingToggles.update((pending) => pending + 1);
     this._error.set(null);
 
     try {
       const currentPoint =
         this._points().find((point) => point.id === id) ??
-        (await firstValueFrom(this.http.get<MeetingPoint>(url)));
+        (await firstValueFrom(this.getPointById(id)));
 
-      // TODO #2: Replace json-server PATCH with the NestJS meeting-points status endpoint.
       const updated = await firstValueFrom(
-        this.http.patch<MeetingPoint>(url, { isActive: !currentPoint.isActive }),
+        this.http
+          .patch<SupabaseMeetingPoint[]>(
+            `${this.tableUrl}?id=eq.${encodeURIComponent(id)}&select=*`,
+            { is_active: !currentPoint.isActive },
+            { headers: RETURN_REPRESENTATION_HEADERS },
+          )
+          .pipe(map((rows) => this.fromSupabase(this.requireRow(rows)))),
       );
 
       this.storePoint(updated);
@@ -142,6 +164,33 @@ export class MeetingPointsService {
     } finally {
       this.pendingToggles.update((pending) => pending - 1);
     }
+  }
+
+  private getPointById(id: string): Observable<MeetingPoint> {
+    const url = `${this.tableUrl}?id=eq.${encodeURIComponent(id)}&select=*&limit=1`;
+    return this.http
+      .get<SupabaseMeetingPoint[]>(url)
+      .pipe(map((rows) => this.fromSupabase(this.requireRow(rows))));
+  }
+
+  private requireRow(rows: SupabaseMeetingPoint[]): SupabaseMeetingPoint {
+    const row = rows[0];
+    if (!row) {
+      throw new HttpErrorResponse({ status: 404, statusText: 'Not Found' });
+    }
+    return row;
+  }
+
+  private fromSupabase(row: SupabaseMeetingPoint): MeetingPoint {
+    return {
+      id: row.id,
+      name: row.name,
+      address: row.address,
+      latitude: row.latitude,
+      longitude: row.longitude,
+      isActive: row.is_active,
+      createdAt: row.created_at,
+    };
   }
 
   private storePoint(point: MeetingPoint): void {

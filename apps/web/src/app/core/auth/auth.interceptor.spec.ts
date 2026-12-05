@@ -7,22 +7,27 @@ import {
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal, WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { appConfig } from '../../app.config';
-import { API_URL } from '../api-url.token';
+import { SUPABASE_REST_URL } from '../api-url.token';
 import { AuthSession } from '../models/auth.model';
+import { environment } from '../../../environments/environment';
 
 import { authInterceptor } from './auth.interceptor';
 import { AuthService } from './auth.service';
 import { SUPABASE_CLIENT } from './supabase-client.token';
 
 describe('authInterceptor (CA9, CA10, CA11, CA14)', () => {
+  const restUrl = `${environment.supabaseUrl}/rest/v1`;
   let http: HttpClient;
   let httpTesting: HttpTestingController;
   let sessionSignal: WritableSignal<AuthSession | null>;
   let clearLocalSessionSpy: ReturnType<typeof vi.fn>;
+  let logoutSpy: ReturnType<typeof vi.fn>;
+  let navigateSpy: ReturnType<typeof vi.fn>;
 
   const activeSession: AuthSession = {
     user: {
@@ -36,21 +41,25 @@ describe('authInterceptor (CA9, CA10, CA11, CA14)', () => {
     token: 'jwt-access-token-123',
   };
 
-  function setup(apiUrl = '/api/', authMock?: Partial<AuthService>): void {
+  function setup(apiBase = restUrl, authMock?: Partial<AuthService>): void {
     TestBed.resetTestingModule();
     sessionSignal = signal<AuthSession | null>(activeSession);
     clearLocalSessionSpy = vi.fn();
+    logoutSpy = vi.fn().mockResolvedValue(undefined);
+    navigateSpy = vi.fn().mockResolvedValue(true);
 
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(withInterceptors([authInterceptor])),
         provideHttpClientTesting(),
-        { provide: API_URL, useValue: apiUrl },
+        { provide: SUPABASE_REST_URL, useValue: apiBase },
+        { provide: Router, useValue: { navigate: navigateSpy } },
         {
           provide: AuthService,
           useValue: authMock ?? {
             session: sessionSignal.asReadonly(),
             clearLocalSession: clearLocalSessionSpy,
+            logout: logoutSpy,
           },
         },
       ],
@@ -68,88 +77,107 @@ describe('authInterceptor (CA9, CA10, CA11, CA14)', () => {
     httpTesting.verify();
   });
 
-  it('CA9: attaches Authorization Bearer token to internal /api/... requests when authenticated', () => {
-    http.get('/api/meeting-points').subscribe();
-    http.get('/api').subscribe();
-    http.get('/api?page=1').subscribe();
+  it('attaches the Supabase key and session Bearer only to this project REST requests', () => {
+    http.get(`${restUrl}/meeting_points?select=*`).subscribe();
+    http.get(restUrl).subscribe();
+    http.get(`${restUrl}?page=1`).subscribe();
 
-    const first = httpTesting.expectOne('/api/meeting-points');
+    const first = httpTesting.expectOne(`${restUrl}/meeting_points?select=*`);
     expect(first.request.headers.get('Authorization')).toBe('Bearer jwt-access-token-123');
+    expect(first.request.headers.get('apikey')).toBe(environment.supabasePublishableKey);
     first.flush([]);
 
-    const second = httpTesting.expectOne('/api');
+    const second = httpTesting.expectOne(restUrl);
     expect(second.request.headers.get('Authorization')).toBe('Bearer jwt-access-token-123');
+    expect(second.request.headers.get('apikey')).toBe(environment.supabasePublishableKey);
     second.flush({});
 
-    const third = httpTesting.expectOne('/api?page=1');
+    const third = httpTesting.expectOne(`${restUrl}?page=1`);
     expect(third.request.headers.get('Authorization')).toBe('Bearer jwt-access-token-123');
+    expect(third.request.headers.get('apikey')).toBe(environment.supabasePublishableKey);
     third.flush([]);
   });
 
-  it('CA9: does not attach Authorization header when there is no active session', () => {
+  it('sends only the Supabase key when there is no active session', () => {
     sessionSignal.set(null);
 
-    http.get('/api/meeting-points').subscribe();
+    http.get(`${restUrl}/meeting_points`).subscribe();
 
-    const req = httpTesting.expectOne('/api/meeting-points');
+    const req = httpTesting.expectOne(`${restUrl}/meeting_points`);
     expect(req.request.headers.has('Authorization')).toBe(false);
+    expect(req.request.headers.get('apikey')).toBe(environment.supabasePublishableKey);
     req.flush([]);
   });
 
-  it('CA10: does not attach Authorization header to external URLs such as ViaCEP', () => {
+  it('does not attach credentials to external URLs such as ViaCEP', () => {
     http.get('https://viacep.com.br/ws/80230901/json/').subscribe();
 
     const req = httpTesting.expectOne('https://viacep.com.br/ws/80230901/json/');
     expect(req.request.headers.has('Authorization')).toBe(false);
+    expect(req.request.headers.has('apikey')).toBe(false);
     req.flush({});
   });
 
-  it('CA10: does not attach Authorization header to URLs with matching prefix but different segment (/api-fake)', () => {
-    http.get('/api-fake/users').subscribe();
+  it('does not attach credentials to a URL with a matching REST prefix but different segment', () => {
+    http.get(`${restUrl}ish/users`).subscribe();
 
-    const req = httpTesting.expectOne('/api-fake/users');
+    const req = httpTesting.expectOne(`${restUrl}ish/users`);
     expect(req.request.headers.has('Authorization')).toBe(false);
+    expect(req.request.headers.has('apikey')).toBe(false);
     req.flush([]);
   });
 
-  it('CA11: clears local session on internal 401 and rethrows the HttpErrorResponse', () => {
+  it('logs out locally before redirecting to sign-in and rethrows Supabase 401', async () => {
     let capturedError: HttpErrorResponse | undefined;
+    let finishLogout!: () => void;
+    logoutSpy.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishLogout = resolve;
+        }),
+    );
 
-    http.get('/api/wallet').subscribe({
+    http.get(`${restUrl}/wallets`).subscribe({
       error: (err: HttpErrorResponse) => {
         capturedError = err;
       },
     });
 
-    const req = httpTesting.expectOne('/api/wallet');
+    const req = httpTesting.expectOne(`${restUrl}/wallets`);
     req.flush({ message: 'Token expirado' }, { status: 401, statusText: 'Unauthorized' });
 
-    expect(clearLocalSessionSpy).toHaveBeenCalledTimes(1);
+    expect(logoutSpy).toHaveBeenCalledTimes(1);
+    expect(navigateSpy).not.toHaveBeenCalled();
+    finishLogout();
+    await Promise.resolve();
+
+    expect(navigateSpy).toHaveBeenCalledWith(['/entrar']);
     expect(capturedError).toBeInstanceOf(HttpErrorResponse);
     expect(capturedError?.status).toBe(401);
   });
 
-  it('CA11: safely handles partial AuthService mocks without clearLocalSession on internal 401', () => {
-    setup('/api', {
+  it('redirects safely when a partial AuthService mock has no logout method', () => {
+    setup(restUrl, {
       session: signal<AuthSession | null>(activeSession).asReadonly(),
     });
 
     let capturedError: HttpErrorResponse | undefined;
 
-    http.get('/api/wallet').subscribe({
+    http.get(`${restUrl}/wallets`).subscribe({
       error: (err: HttpErrorResponse) => {
         capturedError = err;
       },
     });
 
-    const req = httpTesting.expectOne('/api/wallet');
+    const req = httpTesting.expectOne(`${restUrl}/wallets`);
     req.flush({ message: 'Unauthorized' }, { status: 401, statusText: 'Unauthorized' });
 
     expect(capturedError).toBeInstanceOf(HttpErrorResponse);
     expect(capturedError?.status).toBe(401);
+    expect(navigateSpy).toHaveBeenCalledWith(['/entrar']);
   });
 
-  it('CA11: does not clear local session on 401 from external URLs', () => {
+  it('does not clear local session or redirect on a 401 from external URLs', () => {
     let capturedError: HttpErrorResponse | undefined;
 
     http.get('https://viacep.com.br/ws/80230901/json/').subscribe({
@@ -162,37 +190,40 @@ describe('authInterceptor (CA9, CA10, CA11, CA14)', () => {
     req.flush({ message: 'Unauthorized' }, { status: 401, statusText: 'Unauthorized' });
 
     expect(clearLocalSessionSpy).not.toHaveBeenCalled();
+    expect(logoutSpy).not.toHaveBeenCalled();
+    expect(navigateSpy).not.toHaveBeenCalled();
     expect(capturedError?.status).toBe(401);
   });
 
-  it('CA11: does not clear local session on 403 or 500 from internal API', () => {
+  it('does not clear local session on 403 or 500 from Supabase', () => {
     let forbiddenError: HttpErrorResponse | undefined;
     let serverError: HttpErrorResponse | undefined;
 
-    http.post('/api/meeting-points', {}).subscribe({
+    http.post(`${restUrl}/meeting_points`, {}).subscribe({
       error: (err: HttpErrorResponse) => {
         forbiddenError = err;
       },
     });
-    http.get('/api/meeting-points').subscribe({
+    http.get(`${restUrl}/meeting_points`).subscribe({
       error: (err: HttpErrorResponse) => {
         serverError = err;
       },
     });
 
     httpTesting
-      .expectOne({ method: 'POST', url: '/api/meeting-points' })
+      .expectOne({ method: 'POST', url: `${restUrl}/meeting_points` })
       .flush({ message: 'Forbidden' }, { status: 403, statusText: 'Forbidden' });
     httpTesting
-      .expectOne({ method: 'GET', url: '/api/meeting-points' })
+      .expectOne({ method: 'GET', url: `${restUrl}/meeting_points` })
       .flush({ message: 'Server error' }, { status: 500, statusText: 'Internal Server Error' });
 
     expect(clearLocalSessionSpy).not.toHaveBeenCalled();
+    expect(logoutSpy).not.toHaveBeenCalled();
     expect(forbiddenError?.status).toBe(403);
     expect(serverError?.status).toBe(500);
   });
 
-  it('CA11, CA14: registers authInterceptor globally in appConfig without touching real Supabase', () => {
+  it('registers authInterceptor globally and leaves external service requests untouched', () => {
     TestBed.resetTestingModule();
     const localSession = signal<AuthSession | null>(activeSession);
     const localClear = vi.fn();
@@ -207,6 +238,7 @@ describe('authInterceptor (CA9, CA10, CA11, CA14)', () => {
           useValue: {
             session: localSession.asReadonly(),
             clearLocalSession: localClear,
+            logout: vi.fn().mockResolvedValue(undefined),
           },
         },
       ],
@@ -215,15 +247,17 @@ describe('authInterceptor (CA9, CA10, CA11, CA14)', () => {
     const appHttp = TestBed.inject(HttpClient);
     const appHttpTesting = TestBed.inject(HttpTestingController);
 
-    appHttp.get('/api/meeting-points').subscribe();
+    appHttp.get(`${restUrl}/meeting_points`).subscribe();
     appHttp.get('https://viacep.com.br/ws/80230901/json/').subscribe();
 
-    const apiReq = appHttpTesting.expectOne('/api/meeting-points');
+    const apiReq = appHttpTesting.expectOne(`${restUrl}/meeting_points`);
     expect(apiReq.request.headers.get('Authorization')).toBe('Bearer jwt-access-token-123');
+    expect(apiReq.request.headers.get('apikey')).toBe(environment.supabasePublishableKey);
     apiReq.flush([]);
 
     const externalReq = appHttpTesting.expectOne('https://viacep.com.br/ws/80230901/json/');
     expect(externalReq.request.headers.has('Authorization')).toBe(false);
+    expect(externalReq.request.headers.has('apikey')).toBe(false);
     externalReq.flush({});
 
     appHttpTesting.verify();

@@ -303,6 +303,8 @@ Estas regras descrevem o que as policies de acesso do Supabase devem garantir qu
 - **Configuração do painel:** Site URL definida como `http://localhost:4200` (`Authentication → URL Configuration`) e `Confirm email` desativado em desenvolvimento (`Authentication → Sign In / Providers → Email`).
 - **Onde ficam as configurações no frontend:** `apps/web/src/environments/environment.ts` e `apps/web/src/environments/environment.development.ts` armazenam `supabaseUrl` e `supabasePublishableKey`.
 - **Regra de segurança de chaves:** A chave publicável (`sb_publishable_...`) é pública por design e pode ir para o Git; a chave secreta (`sb_secret_...`) concede acesso administrativo total, portanto **nunca** pode ser commitada no repositório nem exposta no frontend.
+- **Schema de domínio:** as migrações `create_domain_tables_and_rls` e `harden_rls_helper_functions` criaram no schema `public` as tabelas `users`, `driver_profiles`, `wallets`, `orders`, `payments`, `payouts`, `meeting_points`, `rides`, `bookings` e `disputes`, com RLS habilitado. `private.is_active_admin()` e `private.can_create_ride()` são funções auxiliares fora do schema exposto pela API.
+- **Estado da integração:** a criação do schema não migrou nem conectou os dados da aplicação. Até a integração do backend, o frontend/API continuam usando os dados locais descritos na seção 6 e o PostgreSQL de produção continua no Neon. Escritas financeiras e a criação de reservas devem passar pelo backend confiável; a chave `service_role` nunca deve ir para o cliente.
 
 > 🔒 Credenciais e segredos **jamais** aparecem no repositório. O arquivo `.env.example` disponibiliza apenas as chaves modelo sem credenciais reais.
 

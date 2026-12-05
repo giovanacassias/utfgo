@@ -6,3 +6,8 @@ export const API_URL = new InjectionToken<string>('API_URL', {
   providedIn: 'root',
   factory: () => environment.apiUrl,
 });
+
+export const SUPABASE_REST_URL = new InjectionToken<string>('SUPABASE_REST_URL', {
+  providedIn: 'root',
+  factory: () => `${environment.supabaseUrl.replace(/\/+$/, '')}/rest/v1`,
+});

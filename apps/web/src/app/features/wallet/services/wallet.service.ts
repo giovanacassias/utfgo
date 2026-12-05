@@ -1,7 +1,7 @@
-import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { computed, effect, inject, Injectable, signal } from '@angular/core';
-import { firstValueFrom, forkJoin, map, switchMap } from 'rxjs';
-import { WALLET_API_URL } from '../../../app.config';
+import { firstValueFrom, forkJoin } from 'rxjs';
+import { SUPABASE_REST_URL } from '../../../core/api-url.token';
 import { AuthService } from '../../../core/auth/auth.service';
 import {
   MAX_TOKENS_PER_ORDER,
@@ -18,9 +18,45 @@ import {
 
 const UNAUTHENTICATED_ERROR =
   'Sessão não autenticada. Entre na sua conta para acessar a carteira.';
+const PAYMENT_UNAVAILABLE_ERROR =
+  'As operações de pagamento não estão disponíveis nesta etapa.';
 
-type CreateOrderPayload = Omit<Order, 'id'>;
-type CreatePaymentPayload = Omit<Payment, 'id'>;
+interface SupabaseUserRow {
+  id: string;
+  email: string;
+  name: string;
+  role: User['role'];
+  status: User['status'];
+  created_at: string;
+}
+
+interface SupabaseWalletRow {
+  id: string;
+  user_id: string;
+  token_balance: number;
+  penalty_points: number;
+  updated_at: string;
+}
+
+interface SupabaseOrderRow {
+  id: string;
+  user_id: string;
+  tokens_count: number;
+  amount_cents: number;
+  status: Order['status'];
+  created_at: string;
+}
+
+interface SupabasePaymentRow {
+  id: string;
+  order_id: string;
+  gateway_payment_id: string;
+  method: PaymentMethod;
+  amount_cents: number;
+  status: Payment['status'];
+  paid_at: string | null;
+  created_at: string;
+}
 
 function compareTimestampsDesc(firstIso: string, secondIso: string): number {
   const firstTime = Date.parse(firstIso);
@@ -47,15 +83,13 @@ function isValidTokensCount(tokensCount: number): boolean {
   );
 }
 
-/** Manages wallet balance, statement filtering and order/payment creation for the wallet feature. */
+/** Manages wallet data and statement filtering; payment mutations are unavailable in this stage. */
 @Injectable({ providedIn: 'root' })
 export class WalletService {
   private readonly http = inject(HttpClient);
   private readonly authService = inject(AuthService);
-  // TODO #2: Replace json-server base URL with NestJS API once backend is ready.
-  private readonly apiUrl = inject(WALLET_API_URL).replace(/\/+$/, '');
+  private readonly restUrl = inject(SUPABASE_REST_URL).replace(/\/+$/, '');
 
-  private paymentSequence = 0;
   private loadedUserId: string | null = null;
 
   private readonly _user = signal<User | null>(null);
@@ -215,7 +249,7 @@ export class WalletService {
     this._error.set(null);
   }
 
-  /** Loads authenticated user, wallet, orders and payments from json-server without mutating state on error. */
+  /** Loads the authenticated user's wallet data using Supabase RLS without mutating state on error. */
   async loadWalletData(): Promise<void> {
     const userId = this.requireAuthenticatedUserId();
     if (!userId) {
@@ -231,17 +265,28 @@ export class WalletService {
     this._error.set(null);
 
     try {
-      // TODO #2: Replace json-server REST calls with NestJS wallet endpoints once backend is ready.
       const encodedUserId = encodeURIComponent(userId);
-      const userParams = new HttpParams().set('userId', userId);
-      const [user, wallets, orders, payments] = await firstValueFrom(
+      const [users, wallets, orders] = await firstValueFrom(
         forkJoin([
-          this.http.get<User>(`${this.apiUrl}/users/${encodedUserId}`),
-          this.http.get<Wallet[]>(`${this.apiUrl}/wallets`, { params: userParams }),
-          this.http.get<Order[]>(`${this.apiUrl}/orders`, { params: userParams }),
-          this.http.get<Payment[]>(`${this.apiUrl}/payments`),
+          this.http.get<SupabaseUserRow[]>(
+            `${this.restUrl}/users?id=eq.${encodedUserId}&select=id,email,name,role,status,created_at&limit=1`,
+          ),
+          this.http.get<SupabaseWalletRow[]>(
+            `${this.restUrl}/wallets?user_id=eq.${encodedUserId}&select=id,user_id,token_balance,penalty_points,updated_at&limit=1`,
+          ),
+          this.http.get<SupabaseOrderRow[]>(
+            `${this.restUrl}/orders?user_id=eq.${encodedUserId}&select=id,user_id,tokens_count,amount_cents,status,created_at`,
+          ),
         ]),
       );
+      const orderIds = orders.map((order) => encodeURIComponent(order.id));
+      const paymentRows = orderIds.length
+        ? await firstValueFrom(
+            this.http.get<SupabasePaymentRow[]>(
+              `${this.restUrl}/payments?order_id=in.(${orderIds.join(',')})&select=id,order_id,gateway_payment_id,method,amount_cents,status,paid_at,created_at`,
+            ),
+          )
+        : [];
 
       if (this.getAuthenticatedUserId() !== userId) {
         this.clearWalletState();
@@ -251,14 +296,23 @@ export class WalletService {
         return;
       }
 
-      const userOrderIds = new Set(orders.map((order) => order.id));
-      const userPayments = payments.filter((payment) => userOrderIds.has(payment.orderId));
-      const userWallet = wallets[0] ?? null;
+      const userRow = users[0];
+      if (!userRow) {
+        throw new HttpErrorResponse({ status: 404, statusText: 'Not Found' });
+      }
+
+      const user = this.fromSupabaseUser(userRow);
+      const userOrders = orders.map((order) => this.fromSupabaseOrder(order));
+      const userOrderIds = new Set(userOrders.map((order) => order.id));
+      const userPayments = paymentRows
+        .map((payment) => this.fromSupabasePayment(payment))
+        .filter((payment) => userOrderIds.has(payment.orderId));
+      const userWallet = wallets[0] ? this.fromSupabaseWallet(wallets[0]) : null;
 
       this.loadedUserId = userId;
       this._user.set(user);
       this._wallet.set(userWallet);
-      this._orders.set(orders);
+      this._orders.set(userOrders);
       this._payments.set(userPayments);
 
       if (!userWallet) {
@@ -282,26 +336,18 @@ export class WalletService {
     }
   }
 
-  /** Creates a new PENDING Order and an initial PENDING Payment without altering Wallet.tokenBalance. */
+  /** Validates an order request, then reports that payment operations are unavailable in this stage. */
   async createOrderAndPayment(
     tokensCount: number,
-    method: PaymentMethod,
+    _method: PaymentMethod,
   ): Promise<WalletTransaction | null> {
-    if (this._loading()) {
+    if (!this.requireAuthenticatedUserId()) {
       return null;
     }
-
-    const userId = this.requireAuthenticatedUserId();
-    if (!userId) {
+    if (this.accountBlockMessage()) {
+      this._error.set(this.accountBlockMessage());
       return null;
     }
-
-    const blockMessage = this.accountBlockMessage();
-    if (blockMessage) {
-      this._error.set(blockMessage);
-      return null;
-    }
-
     if (!isValidTokensCount(tokensCount)) {
       this._error.set(
         `Informe uma quantidade inteira entre ${MIN_TOKENS_PER_ORDER} e ${MAX_TOKENS_PER_ORDER} fichas.`,
@@ -309,63 +355,12 @@ export class WalletService {
       return null;
     }
 
-    this._loading.set(true);
-    this._error.set(null);
-
-    try {
-      const amountCents = tokensToAmountCents(tokensCount);
-      const nowIso = new Date().toISOString();
-
-      // TODO #2: Replace direct json-server Order/Payment persistence with POST /payments/orders.
-      const orderPayload: CreateOrderPayload = {
-        userId,
-        tokensCount,
-        amountCents,
-        status: 'PENDING',
-        createdAt: nowIso,
-      };
-
-      const { order: createdOrder, payment: createdPayment } = await firstValueFrom(
-        this.http.post<Order>(`${this.apiUrl}/orders`, orderPayload).pipe(
-          switchMap((order) => {
-            const paymentPayload = this.buildPendingPaymentPayload(order.id, method, amountCents);
-
-            return this.http
-              .post<Payment>(`${this.apiUrl}/payments`, paymentPayload)
-              .pipe(map((payment) => ({ order, payment })));
-          }),
-        ),
-      );
-
-      this._orders.update((current) => [createdOrder, ...current]);
-      this._payments.update((current) => [createdPayment, ...current]);
-      this._activeOrderId.set(createdOrder.id);
-      this._activePaymentId.set(createdPayment.id);
-
-      return {
-        order: createdOrder,
-        payments: [createdPayment],
-        latestPayment: createdPayment,
-      };
-    } catch (err: unknown) {
-      this._error.set(
-        this.formatNetworkError(
-          err,
-          'Não foi possível criar o pedido de pagamento. Tente novamente.',
-        ),
-      );
-      return null;
-    } finally {
-      this._loading.set(false);
-    }
+    this._error.set(PAYMENT_UNAVAILABLE_ERROR);
+    return null;
   }
 
-  /** Creates a new PENDING Payment attempt for an existing PENDING Order without duplicating the Order. */
-  async createPaymentForOrder(orderId: string, method: PaymentMethod): Promise<Payment | null> {
-    if (this._loading()) {
-      return null;
-    }
-
+  /** Reports that payment retries are unavailable in this stage without making a write request. */
+  async createPaymentForOrder(orderId: string, _method: PaymentMethod): Promise<Payment | null> {
     if (!this.requireAuthenticatedUserId()) {
       return null;
     }
@@ -392,46 +387,12 @@ export class WalletService {
       return null;
     }
 
-    this._loading.set(true);
-    this._error.set(null);
-
-    try {
-      const amountCents = tokensToAmountCents(existingOrder.tokensCount);
-      // TODO #2: Replace direct json-server Payment creation with backend payment retry endpoint.
-      const paymentPayload = this.buildPendingPaymentPayload(existingOrder.id, method, amountCents);
-
-      const createdPayment = await firstValueFrom(
-        this.http.post<Payment>(`${this.apiUrl}/payments`, paymentPayload),
-      );
-
-      this._payments.update((current) => [createdPayment, ...current]);
-      this._activeOrderId.set(existingOrder.id);
-      this._activePaymentId.set(createdPayment.id);
-
-      return createdPayment;
-    } catch (err: unknown) {
-      this._error.set(
-        this.formatNetworkError(
-          err,
-          'Não foi possível iniciar uma nova tentativa de pagamento. Tente novamente.',
-        ),
-      );
-      return null;
-    } finally {
-      this._loading.set(false);
-    }
+    this._error.set(PAYMENT_UNAVAILABLE_ERROR);
+    return null;
   }
 
-  /**
-   * Simulated gateway webhook approval: Payment -> PAID, Order -> COMPLETED, Wallet.tokenBalance += tokensCount.
-   * Calls are sequential; on partial failure the already applied writes are compensated and success is never reported.
-   * Never receives or sends card data (RNF06).
-   */
+  /** Reports that payment confirmation is unavailable without changing payment or wallet state. */
   async confirmPayment(paymentId: string): Promise<boolean> {
-    if (this._loading()) {
-      return false;
-    }
-
     if (!this.requireAuthenticatedUserId()) {
       return false;
     }
@@ -463,69 +424,12 @@ export class WalletService {
       return false;
     }
 
-    this._loading.set(true);
-    this._error.set(null);
-
-    let paidPayment: Payment | null = null;
-    let completedOrder: Order | null = null;
-
-    try {
-      // TODO #2: Replace these sequential json-server PATCH calls with POST /payments/webhook (HMAC SHA256).
-      paidPayment = await firstValueFrom(
-        this.http.patch<Payment>(`${this.apiUrl}/payments/${payment.id}`, {
-          status: 'PAID',
-          paidAt: new Date().toISOString(),
-        }),
-      );
-      completedOrder = await firstValueFrom(
-        this.http.patch<Order>(`${this.apiUrl}/orders/${order.id}`, { status: 'COMPLETED' }),
-      );
-      const updatedWallet = await firstValueFrom(
-        this.http.patch<Wallet>(`${this.apiUrl}/wallets/${wallet.id}`, {
-          tokenBalance: wallet.tokenBalance + order.tokensCount,
-          updatedAt: new Date().toISOString(),
-        }),
-      );
-
-      this._payments.update((current) =>
-        current.map((item) => (item.id === payment.id ? (paidPayment ?? item) : item)),
-      );
-      this._orders.update((current) =>
-        current.map((item) => (item.id === order.id ? (completedOrder ?? item) : item)),
-      );
-      this._wallet.set(updatedWallet);
-      this._activeOrderId.set(order.id);
-      this._activePaymentId.set(payment.id);
-
-      return true;
-    } catch (err: unknown) {
-      const compensated = await this.compensatePartialConfirmation(
-        payment.id,
-        order.id,
-        paidPayment !== null,
-        completedOrder !== null,
-      );
-      const baseMessage = this.formatNetworkError(
-        err,
-        'Não foi possível confirmar o pagamento. Tente novamente.',
-      );
-      this._error.set(
-        compensated
-          ? baseMessage
-          : `${baseMessage} Não foi possível desfazer as alterações parciais; recarregue a carteira antes de tentar novamente.`,
-      );
-      return false;
-    } finally {
-      this._loading.set(false);
-    }
+    this._error.set(PAYMENT_UNAVAILABLE_ERROR);
+    return false;
   }
 
-  /** Simulated failure/expiration: Payment -> FAILED, Order stays PENDING, Wallet.tokenBalance untouched. */
+  /** Reports that payment failures cannot be recorded in this stage without changing state. */
   async failPayment(paymentId: string): Promise<boolean> {
-    if (this._loading()) {
-      return false;
-    }
-
     if (!this.requireAuthenticatedUserId()) {
       return false;
     }
@@ -546,38 +450,12 @@ export class WalletService {
       return false;
     }
 
-    this._loading.set(true);
-    this._error.set(null);
-
-    try {
-      // TODO #2: Replace simulated failure/expiration with the gateway webhook event.
-      const failedPayment = await firstValueFrom(
-        this.http.patch<Payment>(`${this.apiUrl}/payments/${payment.id}`, { status: 'FAILED' }),
-      );
-
-      this._payments.update((current) =>
-        current.map((item) => (item.id === payment.id ? failedPayment : item)),
-      );
-      this._activeOrderId.set(order.id);
-      this._activePaymentId.set(payment.id);
-
-      return true;
-    } catch (err: unknown) {
-      this._error.set(
-        this.formatNetworkError(err, 'Não foi possível registrar a falha do pagamento. Tente novamente.'),
-      );
-      return false;
-    } finally {
-      this._loading.set(false);
-    }
+    this._error.set(PAYMENT_UNAVAILABLE_ERROR);
+    return false;
   }
 
-  /** Cancels a PENDING Order; a CANCELLED Order no longer accepts payment confirmation. */
+  /** Reports that order cancellation is unavailable in this stage without changing state. */
   async cancelOrder(orderId: string): Promise<boolean> {
-    if (this._loading()) {
-      return false;
-    }
-
     if (!this.requireAuthenticatedUserId()) {
       return false;
     }
@@ -592,90 +470,53 @@ export class WalletService {
       return false;
     }
 
-    this._loading.set(true);
-    this._error.set(null);
-
-    try {
-      const cancelledOrder = await firstValueFrom(
-        this.http.patch<Order>(`${this.apiUrl}/orders/${order.id}`, { status: 'CANCELLED' }),
-      );
-
-      this._orders.update((current) =>
-        current.map((item) => (item.id === order.id ? cancelledOrder : item)),
-      );
-
-      return true;
-    } catch (err: unknown) {
-      this._error.set(
-        this.formatNetworkError(err, 'Não foi possível cancelar o pedido. Tente novamente.'),
-      );
-      return false;
-    } finally {
-      this._loading.set(false);
-    }
+    this._error.set(PAYMENT_UNAVAILABLE_ERROR);
+    return false;
   }
 
-  /** Reverts already applied writes (Order first, then Payment). Returns false if any revert fails. */
-  private async compensatePartialConfirmation(
-    paymentId: string,
-    orderId: string,
-    paymentWasPaid: boolean,
-    orderWasCompleted: boolean,
-  ): Promise<boolean> {
-    let compensated = true;
-
-    if (orderWasCompleted) {
-      try {
-        await firstValueFrom(
-          this.http.patch<Order>(`${this.apiUrl}/orders/${orderId}`, { status: 'PENDING' }),
-        );
-      } catch {
-        compensated = false;
-      }
-    }
-
-    if (paymentWasPaid) {
-      try {
-        await firstValueFrom(
-          this.http.patch<Payment>(`${this.apiUrl}/payments/${paymentId}`, {
-            status: 'PENDING',
-            paidAt: null,
-          }),
-        );
-      } catch {
-        compensated = false;
-      }
-    }
-
-    return compensated;
-  }
-
-  private buildPendingPaymentPayload(
-    orderId: string,
-    method: PaymentMethod,
-    amountCents: number,
-  ): CreatePaymentPayload {
+  private fromSupabaseUser(row: SupabaseUserRow): User {
     return {
-      orderId,
-      gatewayPaymentId: this.generateGatewayPaymentId(method),
-      method,
-      amountCents,
-      status: 'PENDING',
-      paidAt: null,
-      createdAt: new Date().toISOString(),
+      id: row.id,
+      email: row.email,
+      name: row.name,
+      role: row.role,
+      status: row.status,
+      createdAt: row.created_at,
     };
   }
 
-  // TODO #2: Replace simulated gatewayPaymentId with Mercado Pago Sandbox payment ID from backend.
-  private generateGatewayPaymentId(method: PaymentMethod): string {
-    this.paymentSequence += 1;
-    const methodSlug = method === 'PIX' ? 'pix' : 'card';
-    const randomSuffix =
-      typeof globalThis.crypto?.randomUUID === 'function'
-        ? globalThis.crypto.randomUUID().slice(0, 8)
-        : Math.random().toString(36).slice(2, 10);
+  private fromSupabaseWallet(row: SupabaseWalletRow): Wallet {
+    return {
+      id: row.id,
+      userId: row.user_id,
+      tokenBalance: row.token_balance,
+      penaltyPoints: row.penalty_points,
+      updatedAt: row.updated_at,
+    };
+  }
 
-    return `mp-${methodSlug}-${Date.now()}-${this.paymentSequence}-${randomSuffix}`;
+  private fromSupabaseOrder(row: SupabaseOrderRow): Order {
+    return {
+      id: row.id,
+      userId: row.user_id,
+      tokensCount: row.tokens_count,
+      amountCents: row.amount_cents,
+      status: row.status,
+      createdAt: row.created_at,
+    };
+  }
+
+  private fromSupabasePayment(row: SupabasePaymentRow): Payment {
+    return {
+      id: row.id,
+      orderId: row.order_id,
+      gatewayPaymentId: row.gateway_payment_id,
+      method: row.method,
+      amountCents: row.amount_cents,
+      status: row.status,
+      paidAt: row.paid_at,
+      createdAt: row.created_at,
+    };
   }
 
   private getAuthenticatedUserId(): string | null {
