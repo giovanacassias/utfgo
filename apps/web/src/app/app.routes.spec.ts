@@ -1,21 +1,45 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter, Router } from '@angular/router';
+import { provideRouter, Router, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
+import { vi } from 'vitest';
 
 import { routes } from './app.routes';
+import { authInterceptor } from './core/auth/auth.interceptor';
 import { SUPABASE_REST_URL } from './core/supabase-rest-url.token';
 import { AuthService } from './core/auth/auth.service';
 import { AuthSession } from './core/models/auth.model';
 import { AUTH_ROUTES } from './features/auth/auth.routes';
 import { PlaceholderPage } from './features/home/placeholder.page';
+import { MeetingPoint } from './features/meeting-points/models/meeting-point.model';
 import { WALLET_ROUTES } from './features/wallet/wallet.routes';
 import { WalletOverviewPage } from './features/wallet/pages/wallet-overview/wallet-overview.page';
 
 describe('app routes', () => {
   const restUrl = 'http://api.utfgo.test/rest/v1';
+  const driverId = 'c1103a10-55fa-4ae3-9592-8b2ad5e301f8';
+  const rideId = 'd2203a10-55fa-4ae3-9592-8b2ad5e30101';
+  const rideColumns = 'id,driver_id,meeting_point_id,direction,departure_time,total_seats,status';
+  const rideRow = {
+    id: rideId,
+    driver_id: driverId,
+    meeting_point_id: 'e3303a10-55fa-4ae3-9592-8b2ad5e30102',
+    direction: 'TO_CAMPUS',
+    departure_time: '2026-12-10T12:30:00.000Z',
+    total_seats: 3,
+    status: 'SCHEDULED',
+  };
+  const meetingPoint: MeetingPoint = {
+    id: rideRow.meeting_point_id,
+    name: 'Portão principal',
+    address: 'Rua A, 100',
+    latitude: -25.44,
+    longitude: -49.27,
+    isActive: true,
+    createdAt: '2026-10-01T00:00:00.000Z',
+  };
   const session = signal<AuthSession | null>(null);
   let harness: RouterTestingHarness;
   let router: Router;
@@ -60,8 +84,8 @@ describe('app routes', () => {
     });
     TestBed.configureTestingModule({
       providers: [
-        provideRouter(routes),
-        provideHttpClient(),
+        provideRouter(routes, withComponentInputBinding()),
+        provideHttpClient(withInterceptors([authInterceptor])),
         provideHttpClientTesting(),
         { provide: SUPABASE_REST_URL, useValue: restUrl },
         {
@@ -88,6 +112,131 @@ describe('app routes', () => {
 
     expect(cofrinho?.loadChildren).toEqual(expect.any(Function));
     expect(cofrinho?.loadComponent).toBeUndefined();
+  });
+
+  it('loads carona feature routes lazily inside the authenticated shell', () => {
+    const shell = routes.find((route) => route.children !== undefined);
+    const caronas = shell?.children?.find((route) => route.path === 'caronas');
+
+    expect(caronas?.loadChildren).toEqual(expect.any(Function));
+    expect(caronas?.loadComponent).toBeUndefined();
+  });
+
+  it('renders the carona list through the real application route', async () => {
+    session.update((current) =>
+      current ? { ...current, user: { ...current.user, id: driverId, role: 'DRIVER' } } : null,
+    );
+
+    await harness.navigateByUrl('/caronas');
+    httpMock
+      .expectOne(
+        `${restUrl}/rides?driver_id=eq.${driverId}&select=${rideColumns}`,
+      )
+      .flush([rideRow]);
+    httpMock.expectOne(`${restUrl}/rpc/get_confirmed_booking_counts`).flush([
+      { ride_id: rideId, confirmed_count: 1 },
+    ]);
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+
+    expect(harness.fixture.nativeElement.querySelector('main h1')?.textContent).toContain(
+      'Minhas caronas',
+    );
+    expect(harness.fixture.nativeElement.querySelector(`[data-ride-id="${rideId}"]`)).not.toBeNull();
+  });
+
+  it('opens the publication form through the real application route', async () => {
+    session.update((current) =>
+      current ? { ...current, user: { ...current.user, id: driverId, role: 'DRIVER' } } : null,
+    );
+
+    await harness.navigateByUrl('/caronas/nova');
+    httpMock
+      .expectOne(
+        `${restUrl}/driver_profiles?user_id=eq.${driverId}&select=status,cnh_number,crlv_number&limit=1`,
+      )
+      .flush([{ status: 'APPROVED', cnh_number: 'CNH-123', crlv_number: 'CRLV-456' }]);
+    httpMock
+      .expectOne(`${restUrl}/meeting_points?select=*`)
+      .flush([
+        {
+          id: meetingPoint.id,
+          name: meetingPoint.name,
+          address: meetingPoint.address,
+          latitude: meetingPoint.latitude,
+          longitude: meetingPoint.longitude,
+          is_active: true,
+          created_at: meetingPoint.createdAt,
+        },
+      ]);
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+
+    expect(harness.fixture.nativeElement.querySelector('main form')).not.toBeNull();
+    expect(harness.fixture.nativeElement.querySelector('main h1')?.textContent).toContain(
+      'Publicar carona',
+    );
+  });
+
+  it('resolves ride details through the real application route', async () => {
+    session.update((current) =>
+      current ? { ...current, user: { ...current.user, id: driverId, role: 'DRIVER' } } : null,
+    );
+
+    const navigation = harness.navigateByUrl(`/caronas/${rideId}`);
+    const request = await vi.waitFor(() =>
+      httpMock.expectOne(
+        `${restUrl}/rides?id=eq.${rideId}&select=${rideColumns}&limit=1`,
+      ),
+    );
+    request.flush([rideRow]);
+    const counts = httpMock.expectOne(`${restUrl}/rpc/get_confirmed_booking_counts`);
+    counts.flush([{ ride_id: rideId, confirmed_count: 1 }]);
+    await navigation;
+
+    expect(harness.fixture.nativeElement.querySelector('main h1')?.textContent).toContain(
+      'Detalhes da carona',
+    );
+    expect(harness.fixture.nativeElement.querySelector('main')?.textContent).toContain(
+      '2 de 3 vagas disponíveis',
+    );
+  });
+
+  it('redirects a malformed ride ID to the not-found page without querying Supabase', async () => {
+    await harness.navigateByUrl('/caronas/999999');
+
+    expect(router.url).toBe('/nao-encontrado');
+    expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toContain(
+      'Página não encontrada',
+    );
+  });
+
+  it('redirects a valid ride ID with no visible row to the not-found page', async () => {
+    const navigation = harness.navigateByUrl(`/caronas/${rideId}`);
+    const request = await vi.waitFor(() =>
+      httpMock.expectOne(`${restUrl}/rides?id=eq.${rideId}&select=${rideColumns}&limit=1`),
+    );
+    request.flush([]);
+    await navigation;
+
+    expect(router.url).toBe('/nao-encontrado');
+    expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toContain(
+      'Página não encontrada',
+    );
+  });
+
+  it('keeps the wildcard route last and renders a not-found page for unknown URLs', async () => {
+    expect(routes[routes.length - 1]?.path).toBe('**');
+
+    await harness.navigateByUrl('/qualquer-coisa');
+
+    expect(router.url).toBe('/qualquer-coisa');
+    expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toContain(
+      'Página não encontrada',
+    );
+    expect(
+      harness.routeNativeElement?.querySelector<HTMLAnchorElement>('a[href="/inicio"]'),
+    ).not.toBeNull();
   });
 
   it('exposes the overview page at the wallet root path', async () => {
@@ -163,8 +312,12 @@ describe('app routes', () => {
     },
   );
 
-  it('removes /validar-codigo from AUTH_ROUTES and router matching', async () => {
+  it('does not expose /validar-codigo as an auth route', async () => {
     expect(AUTH_ROUTES.some((route) => route.path === 'validar-codigo')).toBe(false);
-    await expect(harness.navigateByUrl('/validar-codigo')).rejects.toThrow();
+    await harness.navigateByUrl('/validar-codigo');
+    expect(router.url).toBe('/validar-codigo');
+    expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toContain(
+      'Página não encontrada',
+    );
   });
 });

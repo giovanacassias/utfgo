@@ -36,7 +36,13 @@ describe('Meeting point navigation', () => {
   afterEach(() => httpMock.verify());
 
   it('binds a route parameter to a required signal input with the application configuration', async () => {
-    router.resetConfig([...router.config, { path: 'input-probe/:id', component: RouteInputProbe }]);
+    const config = [...router.config];
+    const wildcardIndex = config.findIndex((route) => route.path === '**');
+    config.splice(wildcardIndex, 0, {
+      path: 'input-probe/:id',
+      component: RouteInputProbe,
+    });
+    router.resetConfig(config);
     const harness = await RouterTestingHarness.create();
     const page = await harness.navigateByUrl('/input-probe/point-42', RouteInputProbe);
 

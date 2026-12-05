@@ -6,3 +6,4 @@
 | #2 | [US02 — Compra de Fichas na Carteira Digital](002-compra-de-fichas/spec.md) | implementada | Fluxo de pagamento sandbox e webhook |
 | #8 | [US04 — Gestão de Pontos de Encontro](4-pontos-de-encontro/spec.md) | implementada | Gestão administrativa, ViaCEP e soft delete |
 | #12 | [US21 — Autenticação com Supabase Auth, Guard e Interceptor](12-login-supabase-auth/spec.md) | implementada | Supabase Auth, guards assíncronos, authInterceptor, WalletService e mock JWT |
+| #18 | [US05 — Publicação de Carona](18-publicacao-de-carona/spec.md) | implementada | Publicação, Minhas caronas e detalhes; migrations Supabase pendentes de aplicação remota |

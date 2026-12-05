@@ -153,7 +153,7 @@
 | **Reserva** | `Booking` | `id`, `rideId`, `passengerId`, `tokenCost`, `status` (`PENDING`, `CONFIRMED`, `CANCELLED`, `COMPLETED`, `NO_SHOW`), `createdAt` |
 | **Contestação** | `Dispute` | `id`, `bookingId`, `reason`, `status` (`OPEN`, `RESOLVED_REFUND`, `DISMISSED`), `adminNotes`, `createdAt` |
 
-*Nota arquitetural:* `availableSeats` em `Ride` é um atributo **calculado em tempo de execução** ($\text{totalSeats} - \text{bookings ativos}$), e o passageiro da contestação é acessado via `Dispute -> Booking -> passengerId`, evitando redundâncias e garantindo a 3ª Forma Normal.
+*Nota arquitetural:* `availableSeats` em `Ride` é um atributo **calculado em tempo de execução** (`totalSeats - quantidade de reservas CONFIRMED`). A API retorna somente a contagem agregada autorizada, sem expor registros individuais de `Booking`. O passageiro da contestação é acessado via `Dispute -> Booking -> passengerId`, evitando redundâncias e garantindo a 3ª Forma Normal.
 
 ### 📊 5.2. Diagrama ER (Mermaid)
 
@@ -296,6 +296,7 @@ Estas regras descrevem o que as policies de acesso do Supabase devem garantir qu
 - **Onde ficam as configurações no frontend:** `apps/web/src/environments/environment.ts` e `apps/web/src/environments/environment.development.ts` armazenam `supabaseUrl` e `supabasePublishableKey`.
 - **Regra de segurança de chaves:** A chave publicável (`sb_publishable_...`) é pública por design e pode ir para o Git; a chave secreta (`sb_secret_...`) concede acesso administrativo total, portanto **nunca** pode ser commitada no repositório nem exposta no frontend.
 - **Schema de domínio:** as migrações `create_domain_tables_and_rls` e `harden_rls_helper_functions` criaram no schema `public` as tabelas `users`, `driver_profiles`, `wallets`, `orders`, `payments`, `payouts`, `meeting_points`, `rides`, `bookings` e `disputes`, com RLS habilitado. `private.is_active_admin()` e `private.can_create_ride()` são funções auxiliares fora do schema exposto pela API.
+- **SQL versionado:** `supabase/schema.sql` recria as tabelas, funções e políticas em um projeto com Supabase Auth inicializado. Para atualizar um projeto existente, use o histórico em `supabase/migrations/`.
 - **Estado da integração:** o frontend usa Supabase Auth e PostgREST para as funcionalidades conectadas. A carteira é somente leitura nesta etapa; criação e alteração de pagamentos, reservas e outras escritas financeiras ainda não estão implementadas. A chave `service_role` nunca deve ir para o cliente.
 
 > 🔒 Credenciais e segredos **jamais** aparecem no repositório. O arquivo `.env.example` disponibiliza apenas as chaves modelo sem credenciais reais.
@@ -310,9 +311,10 @@ Estas regras descrevem o que as policies de acesso do Supabase devem garantir qu
 | :------ | :--- | :---- | :--------------------------- | :- |
 | Autenticação | `/entrar`, `/criar-conta` | `guestGuard`, `authGuard` | `AuthService`, `SUPABASE_CLIENT` | US21 |
 | Carteira (consulta) | `/cofrinho` | `authGuard` | `WalletService` → Supabase PostgREST | US02 |
+| Caronas (lista, publicação e detalhes) | `/caronas`, `/caronas/nova`, `/caronas/:id` | `authGuard` | `RideService`, `MeetingPointsService` → Supabase PostgREST; vagas disponíveis via agregado autorizado de reservas confirmadas | US05 |
 | Pontos de encontro | `/pontos-de-encontro` | `authGuard`, `adminGuard` | `MeetingPointsService` → Supabase PostgREST | US04 |
 
-O `authInterceptor` acrescenta as credenciais exigidas somente às requisições Supabase. Os serviços da aplicação isolam os contratos PostgREST dos componentes; operações de pagamento não são executadas nesta etapa.
+O `authInterceptor` acrescenta as credenciais exigidas somente às requisições Supabase. Os serviços da aplicação isolam os contratos PostgREST dos componentes; operações de pagamento não são executadas nesta etapa. As migrations da US05 versionadas em `supabase/migrations/` ainda precisam ser aplicadas e verificadas no projeto Supabase remoto.
 
 ---
 
