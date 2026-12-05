@@ -202,6 +202,29 @@ describe('app routes', () => {
     );
   });
 
+  it('redirects a malformed ride ID to the not-found page without querying Supabase', async () => {
+    await harness.navigateByUrl('/caronas/999999');
+
+    expect(router.url).toBe('/nao-encontrado');
+    expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toContain(
+      'Página não encontrada',
+    );
+  });
+
+  it('redirects a valid ride ID with no visible row to the not-found page', async () => {
+    const navigation = harness.navigateByUrl(`/caronas/${rideId}`);
+    const request = await vi.waitFor(() =>
+      httpMock.expectOne(`${restUrl}/rides?id=eq.${rideId}&select=${rideColumns}&limit=1`),
+    );
+    request.flush([]);
+    await navigation;
+
+    expect(router.url).toBe('/nao-encontrado');
+    expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toContain(
+      'Página não encontrada',
+    );
+  });
+
   it('keeps the wildcard route last and renders a not-found page for unknown URLs', async () => {
     expect(routes[routes.length - 1]?.path).toBe('**');
 

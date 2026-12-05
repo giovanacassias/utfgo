@@ -4,11 +4,18 @@ import { map } from 'rxjs';
 
 import { RideDetails, RideService } from './services/ride.service';
 
+const RIDE_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 const rideDetailsResolver: ResolveFn<RideDetails | RedirectCommand> = (route) => {
   const rideService = inject(RideService);
   const router = inject(Router);
 
-  return rideService.getRideDetails(route.paramMap.get('id')!).pipe(
+  const id = route.paramMap.get('id');
+  if (!id || !RIDE_ID_PATTERN.test(id)) {
+    return new RedirectCommand(router.parseUrl('/nao-encontrado'));
+  }
+
+  return rideService.getRideDetails(id).pipe(
     map((details) =>
       details.ride === null && details.error === null
         ? new RedirectCommand(router.parseUrl('/nao-encontrado'))

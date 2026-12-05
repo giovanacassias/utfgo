@@ -70,19 +70,11 @@ REVOKE ALL ON FUNCTION private.can_create_ride(uuid, timestamp with time zone, u
 GRANT EXECUTE ON FUNCTION private.can_create_ride(uuid, timestamp with time zone, uuid, integer)
   TO authenticated;
 
-DROP POLICY IF EXISTS rides_read_authenticated ON public.rides;
-CREATE POLICY rides_read_authenticated
-  ON public.rides
-  AS PERMISSIVE
-  FOR SELECT
+ALTER POLICY rides_read_authenticated ON public.rides
   TO authenticated
   USING (status = 'SCHEDULED' OR driver_id = auth.uid());
 
-DROP POLICY IF EXISTS rides_insert_approved_driver ON public.rides;
-CREATE POLICY rides_insert_approved_driver
-  ON public.rides
-  AS PERMISSIVE
-  FOR INSERT
+ALTER POLICY rides_insert_approved_driver ON public.rides
   TO authenticated
   WITH CHECK (
     driver_id = auth.uid()

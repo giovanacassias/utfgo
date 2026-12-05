@@ -2,7 +2,7 @@
 
 **Spec:** [specs/18-publicacao-de-carona/spec.md](./spec.md)  
 **Issue:** [#18 — US05 — Publicação de Carona](https://github.com/giovanacassias/utfgo/issues/18)  
-**Revisão:** Tarefas 1 a 10 implementadas e verificadas localmente. As migrations SQL ainda não foram aplicadas ao projeto Supabase.
+**Revisão:** Tarefas 1 a 10 implementadas. As duas migrations da US05 foram aplicadas ao Supabase e a publicação foi validada em uma transação revertida.
 
 ## 1. Decisões Técnicas
 
@@ -27,7 +27,7 @@
   - Teste primeiro: valida chamada autenticada ao agregado, mapeamento da quantidade para `availableSeats`, nenhuma chamada sem sessão e propagação de erros. Inclui verificação de que somente `CONFIRMED` reduz as vagas.
   - Verificar a relação e as policies do banco antes de definir o endpoint. Se necessário, criar migração SQL versionada para um agregado que devolva apenas a contagem de reservas `CONFIRMED` e só para caronas que o usuário autenticado pode ler; não expor reservas individuais nem contornar RLS.
   - Arquivos previstos: migração SQL em `supabase/migrations/` somente se necessária, `ride.service.ts`, `ride.model.ts` e `ride.service.spec.ts`.
-  - A migração local permite a contagem para o motorista em qualquer estado e para caronas `SCHEDULED` consultáveis por usuários autenticados, conforme a regra documentada. Confirmar que isso corresponde às policies implantadas antes de aplicar a migração no projeto Supabase.
+  - A migração permite a contagem para o motorista em qualquer estado e para caronas `SCHEDULED` consultáveis por usuários autenticados. A RPC pública executa com os privilégios do chamador e delega o cálculo a uma função no schema privado.
 
 - [x] **Tarefa 3 — Regras de validação da publicação**
   - Cobre: `CA3`, `CA4`, `CA5`, `CA6`.
@@ -40,7 +40,7 @@
   - Teste primeiro: comprova que usuário sem conta ativa/perfil aprovado/documentos válidos não publica, não pode definir outro `driverId`, e que as restrições de intervalo são aplicadas no servidor.
   - Conferir a RLS e `private.can_create_ride()` atuais. Se não cobrirem os critérios, ajustar a policy/helper com migração e adicionar verificação de regressão; não confiar apenas na validação do frontend.
   - Arquivos previstos: testes de service/policy e migração SQL apenas se necessária.
-  - Migration atual reforça a conta/papel/perfil/documentos, limita leitura pública a `SCHEDULED` e valida antecedência, ponto ativo, vagas e intervalo no servidor; um advisory lock serializa criações simultâneas pelo mesmo condutor. A migration está apenas no repositório; sua aplicação e validação no projeto Supabase permanecem pendentes.
+  - A migration exige conta ativa, papel de condutor, perfil aprovado e documentos preenchidos. Outros usuários autenticados veem caronas `SCHEDULED`. O banco valida antecedência, ponto ativo, vagas e intervalo, e um advisory lock serializa criações simultâneas pelo mesmo condutor.
 
 - [x] **Tarefa 5 — Lista “Minhas caronas”**
   - Cobre: `CA10`, `CA11`.
@@ -58,7 +58,7 @@
 
 - [x] **Tarefa 7 — Envio, prevenção de duplicatas e recuperação de erros**
   - Cobre: `CA7`, `CA8`, `CA9`.
-  - Teste primeiro: valida POST com `driverId` da sessão, campos esperados e estado `SCHEDULED`; confirma botão em carregamento, uma criação por envio, retorno à lista após sucesso e que falha de rede/validação/RLS preserva os valores e permite nova tentativa sem sucesso falso.
+  - Teste primeiro: valida POST com `driverId` da sessão e os campos graváveis. O banco preenche `SCHEDULED`; confirma botão em carregamento, uma criação por envio, retorno à lista após sucesso e que falha de rede/validação/RLS preserva os valores e permite nova tentativa sem sucesso falso.
   - Implementar criação no `RideService` e conectar o formulário ao fluxo de sucesso/erro.
   - Arquivos previstos: `ride.service.ts`, `ride.service.spec.ts`, `ride-create.page.ts` e specs correspondentes.
   - Implementado com POST autenticado que define `driver_id` da sessão, bloqueio de envio duplicado, retorno à lista com confirmação e preservação dos dados em falha; 426 testes, lint e build passaram. O build mantém o aviso de budget do bundle inicial (562 kB/500 kB).
@@ -82,7 +82,7 @@
   - Teste primeiro: valida navegação protegida, lista, publicação, detalhe/resolver e página não encontrada na configuração real do app, sem chamadas reais ao Supabase.
   - Integrar as rotas lazy-loaded; depois de todos os critérios passarem, atualizar `docs/architecture.md`, `docs/prd.md` e `specs/README.md` conforme o fluxo final da Issue. Executar testes, lint e build.
   - Arquivos previstos: `app.routes.ts`, specs de integração e documentação relacionada.
-  - Rotas lazy integradas e documentação atualizada; 435 testes passaram, lint passou e build passou. O bundle inicial está em 562,52 kB (budget 500 kB); migrations permanecem pendentes de aplicação/validação remota.
+  - Rotas lazy integradas e documentação atualizada. O resolver redireciona para a página não encontrada quando o ID é inválido ou a consulta vem vazia. Os 437 testes, o lint e o build passaram. O build mantém o aviso de tamanho do bundle inicial. No Supabase, a validação com o papel `authenticated` confirmou a criação, a leitura e a contagem de vagas, além dos bloqueios por antecedência, horário conflitante e perfil inelegível.
 
 ## 3. Cobertura dos Critérios
 

@@ -99,7 +99,7 @@ describe('RideDetailsPage route', () => {
   });
 
   it('shows a not-found state for a ride that returns 404', async () => {
-    const { navigation, request } = await startNavigation('missing');
+    const { navigation, request } = await startNavigation('00000000-0000-4000-8000-000000000001');
     request.flush(null, { status: 404, statusText: 'Not Found' });
     await navigation;
 

@@ -95,7 +95,6 @@ export class RideService {
           direction: input.direction,
           departure_time: input.departureTime,
           total_seats: input.totalSeats,
-          status: 'SCHEDULED',
         },
         { headers: RETURN_REPRESENTATION_HEADERS },
       )

@@ -282,7 +282,6 @@ describe('RideService Supabase reads', () => {
       direction: 'TO_CAMPUS',
       departure_time: '2026-12-10T12:30:00.000Z',
       total_seats: 3,
-      status: 'SCHEDULED',
     });
     request.flush([rideRow]);
 
