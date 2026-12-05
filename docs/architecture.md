@@ -180,7 +180,7 @@ erDiagram
     Booking ||--o| Dispute : "pode originar"
 
     User {
-        string id PK
+        string id PK "dono: auth.uid()"
         string email UK
         string name
         string campus
@@ -191,7 +191,7 @@ erDiagram
 
     DriverProfile {
         string id PK
-        string userId FK
+        string userId FK "dono"
         string cnhNumber
         string crlvNumber
         string status
@@ -200,7 +200,7 @@ erDiagram
 
     Wallet {
         string id PK
-        string userId FK
+        string userId FK "dono"
         int tokenBalance
         int penaltyPoints
         datetime updatedAt
@@ -208,7 +208,7 @@ erDiagram
 
     Order {
         string id PK
-        string userId FK
+        string userId FK "dono"
         int tokensCount
         int amountCents
         string status
@@ -217,7 +217,7 @@ erDiagram
 
     Payment {
         string id PK
-        string orderId FK
+        string orderId FK "dono via Order.userId"
         string gatewayPaymentId UK
         string method
         int amountCents
@@ -228,7 +228,7 @@ erDiagram
 
     Payout {
         string id PK
-        string userId FK
+        string userId FK "dono"
         int tokensCount
         int amountCents
         string pixKey
@@ -238,7 +238,7 @@ erDiagram
     }
 
     MeetingPoint {
-        string id PK
+        string id PK "catálogo compartilhado; sem dono individual"
         string name
         string address
         float latitude
@@ -248,7 +248,7 @@ erDiagram
 
     Ride {
         string id PK
-        string driverId FK
+        string driverId FK "dono"
         string meetingPointId FK
         string direction
         datetime departureTime
@@ -260,7 +260,7 @@ erDiagram
     Booking {
         string id PK
         string rideId FK
-        string passengerId FK
+        string passengerId FK "dono"
         int tokenCost
         string status
         datetime createdAt
@@ -268,7 +268,7 @@ erDiagram
 
     Dispute {
         string id PK
-        string bookingId FK
+        string bookingId FK "dono via Booking.passengerId"
         string reason
         string status
         string adminNotes
@@ -276,7 +276,21 @@ erDiagram
     }
 ```
 
-### 🌍 5.3. Ambientes, Segredos e Projeto Supabase
+> **Como identificar o dono:** `User.id` corresponde a `auth.uid()`. Nas demais tabelas, o campo marcado como dono aponta para a conta responsável. `Payment` herda o dono de `Order` por `orderId`, e `Dispute` herda o dono de `Booking` por `bookingId`; não repetimos `userId` nessas tabelas. `MeetingPoint` é um catálogo compartilhado, sem dono individual, e sua gestão é exclusiva de administradores.
+
+### 🔐 5.3. Regras de acesso (em português)
+
+Estas regras descrevem o que as policies de acesso do Supabase devem garantir quando os dados de domínio forem migrados. Estar autenticado significa ter uma sessão válida no Supabase Auth; a interface esconder um botão não substitui a regra no banco.
+
+- **Caronas:** qualquer pessoa que entrou pode ver as caronas disponíveis. Só o motorista dono (`Ride.driverId`) pode criar, editar ou cancelar a própria carona, respeitando os prazos e demais regras do produto.
+- **Reservas:** o passageiro vê e pode solicitar ou cancelar a própria reserva (`Booking.passengerId`). O motorista também pode ver e decidir as reservas das caronas que dirige; isso não dá acesso às reservas de outros motoristas.
+- **Conta e perfil de motorista:** cada pessoa vê e altera os próprios dados e documentos (`User.id` e `DriverProfile.userId`). Só administradores podem aprovar documentos ou mudar papel e situação da conta. Documentos e outros dados sensíveis não ficam visíveis para os demais usuários.
+- **Carteira e compras:** cada pessoa vê apenas a própria carteira, pedidos, pagamentos e saques (`Wallet.userId`, `Order.userId`, dono de `Payment` via pedido e `Payout.userId`). O saldo e a confirmação de pagamento são atualizados pelo fluxo confiável do servidor, nunca por uma alteração enviada pelo usuário.
+- **Contestações:** o passageiro pode abrir e acompanhar uma contestação da própria reserva. Só administradores podem analisar e decidir o caso; as anotações internas não são públicas.
+- **Pontos de encontro:** qualquer pessoa que entrou pode consultar os pontos oficiais. Só administradores podem cadastrar, alterar ou inativar pontos; eles são compartilhados e não pertencem a um usuário específico.
+- **Histórico:** cancelamentos e inativações mudam o estado do registro. Não apagamos fisicamente registros de caronas, reservas ou transações.
+
+### 🌍 5.4. Ambientes, Segredos e Projeto Supabase
 
 | Ambiente | Onde roda | Como conecta |
 | :--- | :--- | :--- |
