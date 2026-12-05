@@ -1,9 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import {
-  HttpTestingController,
-  provideHttpClientTesting,
-  TestRequest,
-} from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
@@ -33,10 +29,8 @@ function publicFileExists(src: string): boolean {
 }
 
 const API = 'http://api.utfgo.test/rest/v1';
-const MSG_OFFLINE =
-  'Não foi possível conectar ao servidor da carteira. Verifique sua conexão e tente novamente.';
-const MSG_NAV =
-  'Não foi possível abrir a próxima tela. Volte ao Cofrinho para ver o seu pedido.';
+const MSG_PAYMENT_UNAVAILABLE = 'As operações de pagamento não estão disponíveis nesta etapa.';
+const MSG_NAV = 'Não foi possível abrir a próxima tela. Volte ao Cofrinho para ver o seu pedido.';
 
 const activeUser: User = {
   id: AUTH_USER_ID,
@@ -161,20 +155,6 @@ describe('PaymentFailedPage', () => {
     target?.click();
   }
 
-  const isDisabled = (selector: string): boolean | undefined =>
-    element.querySelector<HTMLButtonElement>(selector)?.disabled;
-
-  function postPayment(): TestRequest {
-    return httpMock.expectOne((req) => req.method === 'POST' && req.url === `${API}/payments`);
-  }
-
-  const newPixPayment: Payment = {
-    ...failedPayment,
-    id: 'pay-2',
-    gatewayPaymentId: 'mp-pix-2-xyz',
-    status: 'PENDING',
-  };
-
   it('shows the order summary: requested quantity, order total, date, transaction id and reason', async () => {
     await render();
 
@@ -229,148 +209,39 @@ describe('PaymentFailedPage', () => {
     expect(element.querySelector('[data-pill]')?.className).toContain('bg-danger-surface');
   });
 
-  it('"Tentar novamente" with Pix: creates a Payment for the SAME order, then goes to /cofrinho/pix', async () => {
+  it('Pix retry and cancel report unavailable without writes or navigation', async () => {
     await render();
 
     click('[data-try-again="mobile"]');
-    fixture.detectChanges();
-    const request = postPayment();
-    expect(request.request.body).toMatchObject({ orderId: 'order-9', method: 'PIX', status: 'PENDING' });
+    await settle();
+
+    expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+      MSG_PAYMENT_UNAVAILABLE,
+    );
     expect(navigate).not.toHaveBeenCalled();
-    request.flush(newPixPayment);
-    await settle();
-
-    expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/pix']);
-    httpMock.expectNone((req) => req.method === 'POST' && req.url === `${API}/orders`);
-    expect(service.orders().length).toBe(1);
-  });
-
-  it('keeps showing the failed attempt while navigating after a Pix retry', async () => {
-    await render();
-    navigate.mockReturnValue(new Promise<boolean>(() => undefined));
-
-    click('[data-try-again="desktop"]');
-    postPayment().flush(newPixPayment);
-    await settle();
-
     expect(text('[data-summary-transaction]')).toBe('mp-pix-1-abc');
     expect(text('[data-summary-reason]')).toBe('Tempo limite de pagamento excedido');
-  });
-
-  it('"Tentar novamente" with card: goes to /cofrinho/cartao with no HTTP call', async () => {
-    await render({ payments: [{ ...failedPayment, method: 'CREDIT_CARD' }] });
-
-    click('[data-try-again="desktop"]');
-    await settle();
-
-    expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/cartao']);
-    httpMock.expectNone(() => true);
-  });
-
-  it('"Escolher outra forma de pagamento" goes to /cofrinho/pagamento with no HTTP call', async () => {
-    await render();
-
-    click('[data-other-method="mobile"]');
-    await settle();
-    click('[data-other-method="desktop"]');
-    await settle();
-
-    expect(navigate).toHaveBeenCalledTimes(2);
-    expect(navigate).toHaveBeenLastCalledWith(['/cofrinho/pagamento']);
-    expect(service.activeOrderId()).toBe('order-9');
-    httpMock.expectNone(() => true);
-  });
-
-  it('"Cancelar pedido" cancels the same order without confirmation and returns to /cofrinho', async () => {
-    await render();
 
     click('[data-cancel]');
-    fixture.detectChanges();
-    const request = httpMock.expectOne(
-      (req) => req.method === 'PATCH' && req.url === `${API}/orders/order-9`,
+    await settle();
+
+    expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(
+      MSG_PAYMENT_UNAVAILABLE,
     );
-    expect(request.request.body).toEqual({ status: 'CANCELLED' });
-    request.flush({ ...pendingOrder, status: 'CANCELLED' });
-    await settle();
-
-    expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho']);
-    expect(service.orders()[0].status).toBe('CANCELLED');
-    expect(service.wallet()?.tokenBalance).toBe(10);
-    httpMock.expectNone((req) => req.method === 'POST');
-    expect(element.querySelector('[data-cancel]')?.className).toContain('border-danger');
-    expect(element.querySelector('[data-cancel]')?.className).toContain('text-danger');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(service.orders()[0].status).toBe('PENDING');
+    httpMock.expectNone((req) => req.method !== 'GET');
   });
 
-  it('shared lock: while an action runs every action is disabled and a double click sends one request', async () => {
+  it('"Escolher outra forma de pagamento" navigates locally without an HTTP call', async () => {
     await render();
 
-    click('[data-try-again="mobile"]');
-    fixture.detectChanges();
-    click('[data-try-again="mobile"]');
-    click('[data-try-again="desktop"]');
-    click('[data-cancel]');
     click('[data-other-method="mobile"]');
-    await fixture.componentInstance.cancel();
-
-    for (const selector of [
-      '[data-try-again="mobile"]',
-      '[data-try-again="desktop"]',
-      '[data-other-method="mobile"]',
-      '[data-other-method="desktop"]',
-      '[data-cancel]',
-    ]) {
-      expect(isDisabled(selector), selector).toBe(true);
-    }
-    postPayment().flush(newPixPayment);
     await settle();
 
-    expect(navigate).toHaveBeenCalledTimes(1);
-    httpMock.expectNone((req) => req.method === 'PATCH');
-  });
-
-  it('network error on Pix retry: shows the service message in an alert, no navigation, retry repeats it', async () => {
-    await render();
-
-    click('[data-try-again="mobile"]');
-    postPayment().error(new ProgressEvent('error'));
-    await settle();
-
-    expect(element.querySelector('[data-error][role="alert"]')?.textContent).toContain(MSG_OFFLINE);
-    expect(navigate).not.toHaveBeenCalled();
-    expect(isDisabled('[data-try-again="mobile"]')).toBe(false);
-    expect(text('[data-retry]')).toBe('Tentar novamente');
-
-    click('[data-retry]');
-    fixture.detectChanges();
-    postPayment().flush(newPixPayment);
-    await settle();
-
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho/pix']);
-  });
-
-  it('network error on cancel: "Tentar novamente" repeats cancelOrder, not the Pix retry', async () => {
-    await render();
-
-    click('[data-cancel]');
-    httpMock
-      .expectOne((req) => req.method === 'PATCH' && req.url === `${API}/orders/order-9`)
-      .error(new ProgressEvent('error'));
-    await settle();
-    expect(element.querySelector('[data-error]')?.textContent).toContain(MSG_OFFLINE);
-    expect(navigate).not.toHaveBeenCalled();
-
-    click('[data-retry]');
-    fixture.detectChanges();
-    httpMock
-      .expectOne((req) => req.method === 'PATCH' && req.url === `${API}/orders/order-9`)
-      .flush({ ...pendingOrder, status: 'CANCELLED' });
-    await settle();
-
-    expect(navigate).toHaveBeenCalledWith(['/cofrinho']);
-    httpMock.expectNone((req) => req.method === 'POST');
+    expect(navigate).toHaveBeenCalledWith(['/cofrinho/pagamento']);
+    expect(service.activeOrderId()).toBe('order-9');
+    httpMock.expectNone((req) => req.method !== 'GET');
   });
 
   it('navigation failure after an action: alert with a way back, page stays, no further actions', async () => {
