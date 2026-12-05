@@ -4,14 +4,15 @@ import { DeferBlockBehavior, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 
-import { API_URL } from '../../../../core/api-url.token';
+import { SUPABASE_REST_URL } from '../../../../core/supabase-rest-url.token';
 import { MEETING_POINTS_ROUTES } from '../../meeting-points.routes';
 import { PointCreatePage } from './point-create.page';
 
 describe('PointCreatePage', () => {
   const createUrl = '/pontos-de-encontro/novo';
   const listUrl = '/pontos-de-encontro';
-  const endpoint = '/api/meeting-points';
+  const restUrl = 'http://api.utfgo.test/rest/v1';
+  const endpoint = `${restUrl}/meeting_points?select=*`;
   const viaCepUrl = 'https://viacep.com.br/ws/80230901/json/';
   const viaCepAddress = {
     cep: '80230-901',
@@ -31,7 +32,7 @@ describe('PointCreatePage', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([{ path: 'pontos-de-encontro', children: MEETING_POINTS_ROUTES }]),
-        { provide: API_URL, useValue: '/api' },
+        { provide: SUPABASE_REST_URL, useValue: restUrl },
       ],
     });
     http = TestBed.inject(HttpTestingController);
@@ -197,10 +198,15 @@ describe('PointCreatePage', () => {
       address: 'Avenida Sete de Setembro, 3165 — Rebouças, Curitiba/PR',
       latitude: 0,
       longitude: -49.2693,
-      isActive: true,
+      is_active: true,
     });
     expect(router.url).toBe(createUrl);
-    request.flush({ ...request.request.body, id: 'point-1', createdAt: '2026-11-22T12:00:00Z' });
+    request.flush([{
+      ...request.request.body,
+      id: 'point-1',
+      is_active: true,
+      created_at: '2026-11-22T12:00:00Z',
+    }]);
     await harness.fixture.whenStable();
 
     expect(router.url).toBe(listUrl);

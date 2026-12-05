@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
-import { SUPABASE_REST_URL } from '../../../core/api-url.token';
+import { SUPABASE_REST_URL } from '../../../core/supabase-rest-url.token';
 import { AuthService } from '../../../core/auth/auth.service';
 import { AuthSession } from '../../../core/models/auth.model';
 import { Order, Payment, User, Wallet } from '../models/wallet.model';

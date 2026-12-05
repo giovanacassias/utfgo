@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
-import { SUPABASE_REST_URL } from '../api-url.token';
+import { SUPABASE_REST_URL } from '../supabase-rest-url.token';
 
 import { AuthService } from './auth.service';
 

@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { AuthChangeEvent, Session, SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { SUPABASE_REST_URL } from '../api-url.token';
+import { SUPABASE_REST_URL } from '../supabase-rest-url.token';
 import { AuthSession, User, Wallet } from '../models/auth.model';
 import { environment } from '../../../environments/environment';
 

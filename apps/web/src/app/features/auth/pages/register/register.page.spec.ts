@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { routes } from '../../../../app.routes';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { SUPABASE_CLIENT } from '../../../../core/auth/supabase-client.token';
+import { SUPABASE_REST_URL } from '../../../../core/supabase-rest-url.token';
 import { AuthSession } from '../../../../core/models/auth.model';
 
 const registeredSession: AuthSession = {
@@ -285,7 +286,8 @@ describe('Register page', () => {
 });
 
 describe('Register page with AuthService', () => {
-  it('signs up via Supabase Auth, syncs user and wallet in json-server, and navigates to /inicio', async () => {
+  it('signs up via Supabase Auth and navigates to /inicio', async () => {
+    const restUrl = 'http://api.utfgo.test/rest/v1';
     const signUp = vi.fn().mockResolvedValue({
       data: {
         user: {
@@ -303,6 +305,7 @@ describe('Register page with AuthService', () => {
         provideRouter(routes),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: SUPABASE_REST_URL, useValue: restUrl },
         {
           provide: SUPABASE_CLIENT,
           useValue: {
@@ -339,33 +342,29 @@ describe('Register page with AuthService', () => {
     };
 
     await flushMicrotasks();
-    const userQuery = http.expectOne('/api/users?email=ana%40utfpr.edu.br');
-    userQuery.flush([]);
-
-    await flushMicrotasks();
-    const userCreate = http.expectOne('/api/users');
-    userCreate.flush({
+    const userQuery = http.expectOne(
+      `${restUrl}/users?id=eq.supabase-user-1&select=id,email,name,campus,role,status&limit=1`,
+    );
+    userQuery.flush([{
       id: 'supabase-user-1',
-      name: 'Ana Silva',
       email: 'ana@utfpr.edu.br',
+      name: 'Ana Silva',
       campus: 'Curitiba',
       role: 'PASSENGER',
       status: 'ACTIVE',
-    });
+    }]);
 
     await flushMicrotasks();
-    const walletQuery = http.expectOne('/api/wallets?userId=supabase-user-1');
-    walletQuery.flush([]);
-
-    await flushMicrotasks();
-    const walletCreate = http.expectOne('/api/wallets');
-    walletCreate.flush({
+    const walletQuery = http.expectOne(
+      `${restUrl}/wallets?user_id=eq.supabase-user-1&select=id,user_id,token_balance,penalty_points,updated_at&limit=1`,
+    );
+    walletQuery.flush([{
       id: 'wallet-supabase-user-1',
-      userId: 'supabase-user-1',
-      tokenBalance: 0,
-      penaltyPoints: 0,
-      updatedAt: '2026-10-02T00:00:00.000Z',
-    });
+      user_id: 'supabase-user-1',
+      token_balance: 0,
+      penalty_points: 0,
+      updated_at: '2026-10-02T00:00:00.000Z',
+    }]);
 
     await flushMicrotasks();
     await harness.fixture.whenStable();

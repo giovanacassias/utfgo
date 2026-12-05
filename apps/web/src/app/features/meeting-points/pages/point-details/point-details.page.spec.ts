@@ -7,7 +7,26 @@ import { vi } from 'vitest';
 import { appConfig } from '../../../../app.config';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { AuthSession } from '../../../../core/models/auth.model';
+import { SUPABASE_REST_URL } from '../../../../core/supabase-rest-url.token';
 import { MeetingPoint } from '../../models/meeting-point.model';
+
+const restUrl = 'http://api.utfgo.test/rest/v1';
+const pointUrl = (id: string) =>
+  `${restUrl}/meeting_points?id=eq.${encodeURIComponent(id)}&select=*&limit=1`;
+const updatePointUrl = (id: string) =>
+  `${restUrl}/meeting_points?id=eq.${encodeURIComponent(id)}&select=*`;
+
+function asSupabaseRow(point: MeetingPoint) {
+  return {
+    id: point.id,
+    name: point.name,
+    address: point.address,
+    latitude: point.latitude,
+    longitude: point.longitude,
+    is_active: point.isActive,
+    created_at: point.createdAt,
+  };
+}
 
 const library: MeetingPoint = {
   id: 'library',
@@ -48,6 +67,7 @@ describe('PointDetailsPage', () => {
       providers: [
         ...appConfig.providers,
         provideHttpClientTesting(),
+        { provide: SUPABASE_REST_URL, useValue: restUrl },
         { provide: AuthService, useValue: { session } },
       ],
     });
@@ -65,7 +85,7 @@ describe('PointDetailsPage', () => {
   async function startDetailsNavigation(id: string) {
     const navigation = harness.navigateByUrl(`/pontos-de-encontro/${id}`);
     const request = await vi.waitFor(() =>
-      http.expectOne({ method: 'GET', url: `/api/meeting-points/${id}` }),
+      http.expectOne({ method: 'GET', url: pointUrl(id) }),
     );
     return { navigation, request };
   }
@@ -73,7 +93,7 @@ describe('PointDetailsPage', () => {
   async function openLibrary(): Promise<HTMLElement> {
     const { navigation, request } = await startDetailsNavigation('library');
     expect(harness.routeNativeElement?.querySelector('app-point-details')).toBeFalsy();
-    request.flush(library);
+    request.flush([asSupabaseRow(library)]);
     await navigation;
     return detailsView();
   }
@@ -86,7 +106,7 @@ describe('PointDetailsPage', () => {
     expect(libraryDetails.textContent).not.toContain(gate.name);
 
     const { navigation, request } = await startDetailsNavigation('gate');
-    request.flush(gate);
+    request.flush([asSupabaseRow(gate)]);
     await navigation;
     expect(detailsView().querySelector('h1')?.textContent).toContain(gate.name);
     expect(detailsView().textContent).toContain(gate.address);
@@ -118,9 +138,9 @@ describe('PointDetailsPage', () => {
 
     expect(action().textContent?.trim()).toBe('Desativar ponto');
     action().click();
-    const deactivate = http.expectOne({ method: 'PATCH', url: '/api/meeting-points/library' });
-    expect(deactivate.request.body).toEqual({ isActive: false });
-    deactivate.flush({ ...library, isActive: false });
+    const deactivate = http.expectOne({ method: 'PATCH', url: updatePointUrl('library') });
+    expect(deactivate.request.body).toEqual({ is_active: false });
+    deactivate.flush([asSupabaseRow({ ...library, isActive: false })]);
     await harness.fixture.whenStable();
 
     expect(details.querySelector('[role="status"]')?.textContent).toContain('desativado');
@@ -128,9 +148,9 @@ describe('PointDetailsPage', () => {
     expect(action().textContent?.trim()).toBe('Reativar ponto');
 
     action().click();
-    const reactivate = http.expectOne({ method: 'PATCH', url: '/api/meeting-points/library' });
-    expect(reactivate.request.body).toEqual({ isActive: true });
-    reactivate.flush(library);
+    const reactivate = http.expectOne({ method: 'PATCH', url: updatePointUrl('library') });
+    expect(reactivate.request.body).toEqual({ is_active: true });
+    reactivate.flush([asSupabaseRow(library)]);
     await harness.fixture.whenStable();
 
     expect(details.querySelector('[role="status"]')?.textContent).toContain('reativado');

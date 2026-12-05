@@ -9,7 +9,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { vi } from 'vitest';
 
-import { WALLET_API_URL } from '../../../../app.config';
+import { SUPABASE_REST_URL } from '../../../../core/supabase-rest-url.token';
 import { AuthService } from '../../../../core/auth/auth.service';
 import { AuthSession } from '../../../../core/models/auth.model';
 import {
@@ -20,6 +20,7 @@ import {
   Wallet,
 } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
+import { flushWalletLoad } from '../../testing/wallet-test-helpers';
 import { PixPaymentPage } from './pix-payment.page';
 
 const AUTH_USER_ID = 'user-42';
@@ -37,7 +38,7 @@ function publicFileExists(src: string): boolean {
   return [`${cwd}/public/${src}`, `${cwd}/apps/web/public/${src}`].some((path) => existsSync(path));
 }
 
-const API = 'http://api.utfgo.test';
+const API = 'http://api.utfgo.test/rest/v1';
 const MSG_OFFLINE =
   'Não foi possível conectar ao servidor da carteira. Verifique sua conexão e tente novamente.';
 const MSG_COPY_FAIL = 'Não foi possível copiar. Selecione o código e copie manualmente.';
@@ -110,7 +111,7 @@ describe('PixPaymentPage', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: WALLET_API_URL, useValue: API },
+        { provide: SUPABASE_REST_URL, useValue: API },
         { provide: AuthService, useValue: { session: session.asReadonly() } },
       ],
     });
@@ -144,12 +145,15 @@ describe('PixPaymentPage', () => {
     service.selectActiveOrder(activeOrderId);
 
     const load = service.loadWalletData();
-    const url = (path: string) => (req: { method: string; url: string }) =>
-      req.method === 'GET' && req.url === `${API}${path}`;
-    httpMock.expectOne(url(`/users/${AUTH_USER_ID}`)).flush(options.user ?? activeUser);
-    httpMock.expectOne(url('/wallets')).flush([baseWallet]);
-    httpMock.expectOne(url('/orders')).flush(options.orders ?? [pendingOrder]);
-    httpMock.expectOne(url('/payments')).flush(options.payments ?? [pendingPayment]);
+    await flushWalletLoad(
+      httpMock,
+      API,
+      AUTH_USER_ID,
+      options.user ?? activeUser,
+      baseWallet,
+      options.orders ?? [pendingOrder],
+      options.payments ?? [pendingPayment],
+    );
     await load;
 
     fixture = TestBed.createComponent(PixPaymentPage);

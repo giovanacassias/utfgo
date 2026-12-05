@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { computed, effect, inject, Injectable, signal } from '@angular/core';
 import { firstValueFrom, forkJoin } from 'rxjs';
-import { SUPABASE_REST_URL } from '../../../core/api-url.token';
+import { SUPABASE_REST_URL } from '../../../core/supabase-rest-url.token';
 import { AuthService } from '../../../core/auth/auth.service';
 import {
   MAX_TOKENS_PER_ORDER,

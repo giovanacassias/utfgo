@@ -12,7 +12,7 @@ import { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { appConfig } from '../../app.config';
-import { SUPABASE_REST_URL } from '../api-url.token';
+import { SUPABASE_REST_URL } from '../supabase-rest-url.token';
 import { AuthSession } from '../models/auth.model';
 import { environment } from '../../../environments/environment';
 

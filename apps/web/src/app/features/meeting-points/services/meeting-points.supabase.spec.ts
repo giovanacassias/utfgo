@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { SUPABASE_REST_URL } from '../../../core/api-url.token';
+import { SUPABASE_REST_URL } from '../../../core/supabase-rest-url.token';
 import { environment } from '../../../../environments/environment';
 import { MeetingPointsService } from './meeting-points.service';
 

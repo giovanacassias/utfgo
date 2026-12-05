@@ -1,8 +1,8 @@
 import { HttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { appConfig, WALLET_API_URL } from '../../../app.config';
+import { appConfig } from '../../../app.config';
 import { environment } from '../../../../environments/environment';
-import seedDb from '../../../../../../api/db.json';
+import { SUPABASE_REST_URL } from '../../../core/supabase-rest-url.token';
 import * as walletModel from './wallet.model';
 import {
   buildPixCopyPasteCode,
@@ -10,14 +10,9 @@ import {
   formatTokensLabel,
   MAX_TOKENS_PER_ORDER,
   MIN_TOKENS_PER_ORDER,
-  Order,
-  Payment,
   TOKEN_PACKAGES,
   TOKEN_UNIT_PRICE_CENTS,
   tokensToAmountCents,
-  User,
-  Wallet,
-  WalletDatabase,
 } from './wallet.model';
 
 describe('wallet.model', () => {
@@ -96,87 +91,16 @@ describe('wallet.model', () => {
     });
   });
 
-  describe('initial db.json seed (Assume que 1-2)', () => {
-    const db: WalletDatabase = seedDb as WalletDatabase;
-
-    it('contains users, wallets, orders and payments collections with string IDs', () => {
-      expect(Array.isArray(db.users)).toBe(true);
-      expect(Array.isArray(db.wallets)).toBe(true);
-      expect(Array.isArray(db.orders)).toBe(true);
-      expect(Array.isArray(db.payments)).toBe(true);
-    });
-
-    it('seeds user-1 as ACTIVE PASSENGER named Caio and wallet-1 linked to user-1', () => {
-      const user: User | undefined = db.users.find((item) => item.id === 'user-1');
-      const wallet: Wallet | undefined = db.wallets.find((item) => item.id === 'wallet-1');
-
-      expect(user).toBeDefined();
-      expect(user).toEqual({
-        id: 'user-1',
-        email: expect.any(String),
-        name: 'Caio',
-        role: 'PASSENGER',
-        status: 'ACTIVE',
-        createdAt: expect.any(String),
-      });
-      expect(Number.isNaN(Date.parse(user!.createdAt))).toBe(false);
-
-      expect(wallet).toBeDefined();
-      expect(wallet).toEqual({
-        id: 'wallet-1',
-        userId: 'user-1',
-        tokenBalance: expect.any(Number),
-        penaltyPoints: 0,
-        updatedAt: expect.any(String),
-      });
-      expect(Number.isInteger(wallet!.tokenBalance)).toBe(true);
-      expect(wallet!.tokenBalance).toBeGreaterThanOrEqual(0);
-      expect(Number.isNaN(Date.parse(wallet!.updatedAt))).toBe(false);
-    });
-
-    it('seeds consistent orders and payments without sensitive card fields', () => {
-      const orderIds = new Set(db.orders.map((order: Order) => order.id));
-      const gatewayIds = new Set(db.payments.map((payment: Payment) => payment.gatewayPaymentId));
-
-      expect(orderIds.has('order-1')).toBe(true);
-      expect(db.payments.some((payment: Payment) => payment.id === 'pay-1')).toBe(true);
-      expect(gatewayIds.size).toBe(db.payments.length);
-
-      for (const order of db.orders) {
-        expect(typeof order.id).toBe('string');
-        expect(order.userId).toBe('user-1');
-        expect(Number.isInteger(order.tokensCount)).toBe(true);
-        expect(order.amountCents).toBe(tokensToAmountCents(order.tokensCount));
-        expect(['PENDING', 'COMPLETED', 'CANCELLED']).toContain(order.status);
-        expect(Number.isNaN(Date.parse(order.createdAt))).toBe(false);
-      }
-
-      for (const payment of db.payments) {
-        expect(typeof payment.id).toBe('string');
-        expect(orderIds.has(payment.orderId)).toBe(true);
-        expect(typeof payment.gatewayPaymentId).toBe('string');
-        expect(payment.gatewayPaymentId.length).toBeGreaterThan(0);
-        expect(['PIX', 'CREDIT_CARD']).toContain(payment.method);
-        expect(Number.isInteger(payment.amountCents)).toBe(true);
-        expect(['PENDING', 'PAID', 'FAILED', 'REFUNDED']).toContain(payment.status);
-        expect(Number.isNaN(Date.parse(payment.createdAt))).toBe(false);
-        expect('cardNumber' in payment).toBe(false);
-        expect('cvv' in payment).toBe(false);
-      }
-    });
-  });
-
-  describe('HTTP and environment configuration (Assume que 2-3)', () => {
-    it('configures environment.apiUrl, WALLET_API_URL token and HttpClient in appConfig', () => {
+  describe('HTTP and environment configuration', () => {
+    it('configures the Supabase REST URL and HttpClient in appConfig', () => {
       TestBed.configureTestingModule({
         providers: [...appConfig.providers],
       });
 
-      const apiUrl = TestBed.inject(WALLET_API_URL);
+      const restUrl = TestBed.inject(SUPABASE_REST_URL);
       const httpClient = TestBed.inject(HttpClient);
 
-      expect(environment.apiUrl).toBe('/api');
-      expect(apiUrl).toBe('/api');
+      expect(restUrl).toBe(`${environment.supabaseUrl}/rest/v1`);
       expect(httpClient).toBeTruthy();
     });
   });

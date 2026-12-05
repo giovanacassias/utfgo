@@ -3,7 +3,7 @@ import { DestroyRef, Injectable, Injector, inject, signal } from '@angular/core'
 import { AuthError, SupabaseClient, User as SupabaseUser } from '@supabase/supabase-js';
 import { Observable, firstValueFrom } from 'rxjs';
 
-import { SUPABASE_REST_URL } from '../api-url.token';
+import { SUPABASE_REST_URL } from '../supabase-rest-url.token';
 import {
   AuthSession,
   LoginCredentials,

@@ -4,8 +4,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
-import { appConfig, WALLET_API_URL } from '../../../app.config';
-import { API_URL, SUPABASE_REST_URL } from '../../../core/api-url.token';
+import { SUPABASE_REST_URL } from '../../../core/supabase-rest-url.token';
 import { AuthService } from '../../../core/auth/auth.service';
 import { AuthSession } from '../../../core/models/auth.model';
 import { CreateMeetingPointPayload, MeetingPoint } from '../models/meeting-point.model';
@@ -444,13 +443,8 @@ describe('MeetingPointsService (CA11, CA12, CA14)', () => {
 });
 
 describe('meeting points API configuration', () => {
-  it('resolves the application API URL for meeting points and wallet', () => {
-    TestBed.configureTestingModule({ providers: appConfig.providers });
-
-    expect(TestBed.inject(API_URL)).toBe('/api');
-    expect(TestBed.inject(WALLET_API_URL)).toBe('/api');
-    expect(TestBed.inject(SUPABASE_REST_URL)).toBe(
-      `${environment.supabaseUrl}/rest/v1`,
-    );
+  it('resolves the Supabase REST base URL from the environment', () => {
+    TestBed.configureTestingModule({});
+    expect(TestBed.inject(SUPABASE_REST_URL)).toBe(`${environment.supabaseUrl}/rest/v1`);
   });
 });

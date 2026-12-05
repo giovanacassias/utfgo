@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { catchError, firstValueFrom, map, Observable, of } from 'rxjs';
-import { SUPABASE_REST_URL } from '../../../core/api-url.token';
+import { SUPABASE_REST_URL } from '../../../core/supabase-rest-url.token';
 import { CreateMeetingPointPayload, MeetingPoint } from '../models/meeting-point.model';
 
 export const DUPLICATE_MEETING_POINT_ERROR =

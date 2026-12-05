@@ -28,13 +28,13 @@
 
 > Definição **estrita**: nenhuma dependência entra sem aparecer aqui. Esta seção e o `package.json` contam a mesma história.
 
-- **BaaS / Autenticação:** **Supabase (Supabase Auth)** integrado ao frontend via `@supabase/supabase-js` (`apps/web`). Os dados de domínio permanecem temporariamente no `json-server` local até a etapa seguinte de migração.
-- **Backend:** NestJS (v12) + TypeScript.
-- **ORM:** Prisma ORM.
-- **Banco de Dados Relacional:** PostgreSQL 16.
+- **BaaS / Dados e Autenticação:** **Supabase** (`Supabase Auth` e PostgREST) integrado ao frontend Angular. Os serviços de carteira e pontos de encontro usam PostgREST; operações de pagamento continuam indisponíveis nesta etapa.
+- **Backend próprio planejado:** NestJS (v12) + TypeScript; não há uma aplicação `apps/api` em execução neste momento.
+- **ORM planejado para o backend próprio:** Prisma ORM.
+- **Banco de Dados Relacional:** PostgreSQL gerenciado pelo Supabase.
 - **Frontend:** Angular (v22).
 - **Estilo:** Tailwind CSS v4 com tokens semânticos definidos em `apps/web/src/styles.css` via `@theme`.
-- **Testes:** **Vitest** unificado para Backend e Frontend, com **Supertest** para testes de integração/e2e na API.
+- **Testes:** **Vitest** para o frontend. Testes de API própria não se aplicam enquanto não houver backend próprio.
 
 ### 🎯 2.1. Padrões de Código do Frontend (Angular v22)
 - **Componentes Standalone nativos:** Padrão do Angular 22 (não se escreve `standalone: true`).
@@ -43,10 +43,10 @@
 - **Inputs e Outputs Reativos:** Uso de funções reativas `input()` e `output()`.
 - **Injeção de Dependências:** Uso exclusivo da função funcional `inject()`, abolindo a injeção em construtores.
 - **Roteamento:** Lazy loading configurado por rotas de feature via `loadComponent` ou `loadChildren`.
-- **Regra de Ouro da Camada de Dados:** **Componente não fala com o servidor.** Todo acesso à API passa obrigatoriamente por uma camada de serviços/repositórios dedicada. No MVP da US01, o frontend usa `HttpClient` contra o `json-server` local; mudanças de contrato afetam apenas essa camada, nunca a interface gráfica.
+- **Regra de Ouro da Camada de Dados:** **Componente não fala com o servidor.** Todo acesso aos dados passa por serviços/repositórios dedicados que usam `HttpClient` e PostgREST; mudanças de contrato afetam essa camada, nunca a interface gráfica.
 - **Autenticação e Sessão (Supabase Auth):**
   - Identidade (criação de conta, login, restauração de sessão e logout) gerenciada pelo **Supabase Auth** via `@supabase/supabase-js`, encapsulada em `core/auth` (componentes nunca importam o cliente do Supabase diretamente).
-  - Emissão de token **JWT** anexado automaticamente às requisições do `HttpClient` por meio de **Functional Interceptor** (`Authorization: Bearer <token>`).
+  - O interceptor inclui `apikey` e `Authorization: Bearer <access_token>` somente nas requisições ao Supabase; chamadas a serviços externos, como ViaCEP, não recebem esses cabeçalhos.
   - Proteção de rotas via **Functional Route Guards** (`CanActivateFn`), redirecionando usuários não autenticados para `/entrar`.
   - Nos testes automatizados (`Vitest`), o cliente do Supabase é sempre mockado/dublado (nunca realiza chamadas reais ao Supabase).
 
@@ -77,10 +77,8 @@
 - O contrato é vivo; nenhum arquivo estático (ex.: `swagger.json`) é commitado no repositório.
 
 ### 🧪 2.4. Comandos Exatos de Testes e Lint
-- **Backend (`apps/api`):**
-  - Mock local: `npm run api` (executa `node apps/api/server.cjs` na porta `3000`)
-  - Ambiente de desenvolvimento em um só terminal: `npm run dev` (sobe o backend e o frontend juntos, com logs prefixados). O script `backend` é o ponto de troca: hoje aponta para o mock (`npm run api`); ao migrar para um BaaS ou para um backend real, basta apontar `backend` para o novo comando (ou removê-lo, deixando `dev` só com o frontend).
 - **Frontend (`apps/web`):**
+  - Desenvolvimento: `npm run dev` ou `npm start` (inicia o frontend; não há servidor local de API).
   - Execução de testes: `npm test` (executa `ng test --watch=false`)
   - Testes em modo watch (TDD): `npm run test:watch` (executa `ng test`)
   - Linting: `npm run lint` (executa `eslint src`)
@@ -92,7 +90,7 @@
 
 ## 🗂️ 3. Estrutura do Repositório (Monorepo)
 
-> Monorepo com duas aplicações autônomas (`apps/api` e `apps/web`). O frontend é um workspace npm com `package.json` próprio; o mock da API é executado pelo script `api` definido no `package.json` da raiz. A estrutura de diretórios é materializada previamente no setup para evidenciar a arquitetura.
+> Monorepo com uma aplicação executável (`apps/web`). O frontend é um workspace npm com `package.json` próprio e acessa Supabase diretamente pelos serviços da aplicação; não há API local nem proxy `/api`.
 
 ```text
 .
@@ -102,13 +100,8 @@
 ├── docs/                    # prd.md, architecture.md, checklist.md
 ├── specs/                   # Especificações, planos e revisões por história
 └── apps/
-    ├── api/                 # Mock json-server do MVP; backend real fica para evolução futura
-    │   ├── db.json          # Seed local do mock (usuários e carteiras da US01; pedidos e pagamentos da US02)
-    │   ├── server.cjs       # Mock json-server + validação Bearer JWT nas rotas admin
-    │   └── README.md
     └── web/                 # Frontend Angular 22 Standalone
         ├── .postcssrc.json  # Plugin oficial do Tailwind CSS v4
-        ├── proxy.conf.json  # Proxy de /api para o mock local
         ├── src/
         │   ├── app/
         │   │   ├── core/    # Services, guards, layout e modelos compartilhados
@@ -136,8 +129,7 @@
 - **Isolamento de Requisições:** Telas e componentes visuais jamais injetam clientes HTTP ou efetuam `fetch`. Eles consomem Signals providos pelos serviços da feature.
 - **Roteamento Modular:** O arquivo de rotas principal (`app.routes.ts`) apenas mapeia caminhos para as rotas das features com `loadChildren` ou `loadComponent`.
 - **Tema visual:** `apps/web/.postcssrc.json` habilita `@tailwindcss/postcss`; `apps/web/src/styles.css` importa Tailwind CSS v4 e declara a paleta, tipografia, espaçamento, raios e breakpoints semânticos no bloco `@theme`; templates usam as classes geradas por esses tokens.
-- **Mock local da US01:** `apps/api/server.cjs` serve `apps/api/db.json` na porta `3000`, garante unicidade de e-mail e criação idempotente de carteira no processo do mock; o proxy de desenvolvimento `apps/web/proxy.conf.json` remove o prefixo `/api` e encaminha as chamadas do frontend.
-- **Mock local da US04:** `GET /meeting-points` e `GET /meeting-points/:id` consultam os pontos oficiais. `POST /meeting-points` e `PATCH /meeting-points/:id` aceitam `Authorization: Bearer <jwt>` emitido pelo Supabase Auth (decodificando o payload e validando um usuário `ADMIN` ativo em `db.json`), além de manter compatibilidade com sessões legadas do mock. O cadastro aplica unicidade por nome e endereço normalizados e valida os limites de latitude e longitude. A alteração de status atualiza apenas `isActive`.
+- **Dados no Supabase:** os serviços de carteira e pontos de encontro acessam as tabelas via PostgREST e dependem das policies RLS para autorização. A URL base é fornecida pelo token `SUPABASE_REST_URL`; não há proxy local nem servidor intermediário.
 - **ViaCEP (US04):** o frontend consulta a API pública pelo CEP para preencher logradouro, bairro e cidade/UF. O administrador informa as coordenadas do embarque manualmente.
 
 ---
@@ -294,9 +286,9 @@ Estas regras descrevem o que as policies de acesso do Supabase devem garantir qu
 
 | Ambiente | Onde roda | Como conecta |
 | :--- | :--- | :--- |
-| **Local** | Container Docker (`postgres:16-alpine` na porta 5432) | `postgresql://postgres:postgres@localhost:5432/utfgo?schema=public` |
-| **CI (GitHub Actions)** | Service Container PostgreSQL oficial na pipeline | Variável de ambiente `DATABASE_URL` fornecida via Action Service Container |
-| **Produção** | **Neon.tech** (PostgreSQL Serverless com Connection Pooling) | `DATABASE_URL` segura injetada na plataforma com flag `?sslmode=require&pgbouncer=true` |
+| **Local** | Frontend Angular em `http://localhost:4200` | Conecta ao projeto Supabase configurado nos arquivos de ambiente |
+| **CI (GitHub Actions)** | Vitest, lint e build do frontend | Testes mockam os serviços externos |
+| **Produção** | Frontend a implantar; dados e autenticação no Supabase | `supabaseUrl` e chave publicável configuradas no frontend |
 
 #### Projeto Supabase (Auth / BaaS)
 - **URL do projeto:** `https://gxukqqfgvccsslhuwwoy.supabase.co` (região **São Paulo** — `sa-east-1`).
@@ -304,7 +296,7 @@ Estas regras descrevem o que as policies de acesso do Supabase devem garantir qu
 - **Onde ficam as configurações no frontend:** `apps/web/src/environments/environment.ts` e `apps/web/src/environments/environment.development.ts` armazenam `supabaseUrl` e `supabasePublishableKey`.
 - **Regra de segurança de chaves:** A chave publicável (`sb_publishable_...`) é pública por design e pode ir para o Git; a chave secreta (`sb_secret_...`) concede acesso administrativo total, portanto **nunca** pode ser commitada no repositório nem exposta no frontend.
 - **Schema de domínio:** as migrações `create_domain_tables_and_rls` e `harden_rls_helper_functions` criaram no schema `public` as tabelas `users`, `driver_profiles`, `wallets`, `orders`, `payments`, `payouts`, `meeting_points`, `rides`, `bookings` e `disputes`, com RLS habilitado. `private.is_active_admin()` e `private.can_create_ride()` são funções auxiliares fora do schema exposto pela API.
-- **Estado da integração:** a criação do schema não migrou nem conectou os dados da aplicação. Até a integração do backend, o frontend/API continuam usando os dados locais descritos na seção 6 e o PostgreSQL de produção continua no Neon. Escritas financeiras e a criação de reservas devem passar pelo backend confiável; a chave `service_role` nunca deve ir para o cliente.
+- **Estado da integração:** o frontend usa Supabase Auth e PostgREST para as funcionalidades conectadas. A carteira é somente leitura nesta etapa; criação e alteração de pagamentos, reservas e outras escritas financeiras ainda não estão implementadas. A chave `service_role` nunca deve ir para o cliente.
 
 > 🔒 Credenciais e segredos **jamais** aparecem no repositório. O arquivo `.env.example` disponibiliza apenas as chaves modelo sem credenciais reais.
 
@@ -316,11 +308,11 @@ Estas regras descrevem o que as policies de acesso do Supabase devem garantir qu
 
 | Domínio | Rota | Guard | Dados (Service / Repository) | US |
 | :------ | :--- | :---- | :--------------------------- | :- |
-| Auth | `POST /auth/otp/send`, `POST /auth/otp/verify` | `@Public()` | `AuthService`, `UsersService` | US01 |
-| Wallet / Payments | `POST /payments/orders`, `POST /payments/webhook` | `JwtAuthGuard` / `@Public()` | `PaymentsService`, `WalletService` | US02 |
-| Auth (Supabase Auth) | `/entrar`, `/criar-conta`, rotas protegidas e `/pontos-de-encontro` | `guestGuard`, `authGuard`, `adminGuard`, `authInterceptor` | `AuthService`, `SUPABASE_CLIENT`, `WalletService`, `MeetingPointsService` | US21 |
+| Autenticação | `/entrar`, `/criar-conta` | `guestGuard`, `authGuard` | `AuthService`, `SUPABASE_CLIENT` | US21 |
+| Carteira (consulta) | `/cofrinho` | `authGuard` | `WalletService` → Supabase PostgREST | US02 |
+| Pontos de encontro | `/pontos-de-encontro` | `authGuard`, `adminGuard` | `MeetingPointsService` → Supabase PostgREST | US04 |
 
-Na US21, a autenticação foi migrada no frontend para o **Supabase Auth** (removendo `/validar-codigo` e o uso de `SIMULATED_USER_ID` na carteira), com envio automático de `Authorization: Bearer <access_token>` via `authInterceptor` apenas para a API interna. Os dados de domínio (`users`, `wallets`, `orders`, `payments`, `meeting-points`) permanecem temporariamente no `json-server` local (`apps/api/server.cjs`), que valida o payload do Bearer JWT nas rotas administrativas de pontos de encontro enquanto o backend NestJS e a migração para o PostgreSQL do Supabase não entram.
+O `authInterceptor` acrescenta as credenciais exigidas somente às requisições Supabase. Os serviços da aplicação isolam os contratos PostgREST dos componentes; operações de pagamento não são executadas nesta etapa.
 
 ---
 
