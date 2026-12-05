@@ -87,7 +87,7 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
   Como passageiro >18 anos, quero enviar CNH e CRLV, para aprovação de perfil de condutor pelo administrador.
 - **US04 — Gestão de Pontos de Encontro** · `S` · Status: `Live`
   Como administrador, quero cadastrar e desativar pontos (soft delete), para restringir caronas a locais válidos.
-- **US05 — Publicação de Carona** · `M` · Status: `Draft`
+- **US05 — Publicação de Carona** · `M` · Status: `Ready`
   Como condutor, quero publicar carona (sentido, data, hora, vagas, ponto) com 1h30 de antecedência mínima.
 - **US06 — Busca e Reserva de Vaga** · `M` · Status: `Draft`
   Como passageiro, quero filtrar caronas e reter ficha para solicitar reserva, aguardando aceite (cancelamento livre e estorno integral enquanto pendente).
@@ -97,9 +97,9 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
   Como passageiro, quero cancelar reserva confirmada (estorno total se >1h; perda e +2 pontos na carteira se <1h).
 - **US11 — Aceitar/Recusar Reserva** · `M` · Status: `Draft`
   Como condutor, quero aceitar ou recusar reservas pendentes (recusa esgota vaga ou expira solicitações).
-- **US12 — Editar Vagas de Carona Publicada** · `S` · Status: `Draft`
+- **US12 — Editar Vagas de Carona Publicada** · `S` · Status: `Ready`
   Como condutor, quero aumentar ou reduzir vagas não preenchidas com >1h de antecedência (máx 4 vagas).
-- **US13 — Cancelamento de Carona pelo Condutor** · `M` · Status: `Draft`
+- **US13 — Cancelamento de Carona pelo Condutor** · `M` · Status: `Ready`
   Como condutor, quero cancelar carona (sem penalidade se >1h; estorno geral e +2 pontos ao condutor se <1h).
 - **US14 — Expiração por Falta de Início** · `S` · Status: `Draft`
   Como sistema, quero expirar caronas 1h após agendamento sem início, estornando reservas e punindo condutor (4 pts).
