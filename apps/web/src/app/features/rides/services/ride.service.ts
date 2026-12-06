@@ -1,6 +1,16 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
-import { inject, Injectable } from '@angular/core';
-import { catchError, defer, map, Observable, of, switchMap, throwError } from 'rxjs';
+import { inject, Injectable, signal } from '@angular/core';
+import {
+  catchError,
+  defer,
+  finalize,
+  map,
+  Observable,
+  of,
+  shareReplay,
+  switchMap,
+  throwError,
+} from 'rxjs';
 
 import { AuthService } from '../../../core/auth/auth.service';
 import { SUPABASE_REST_URL } from '../../../core/supabase-rest-url.token';
@@ -24,6 +34,7 @@ interface SupabaseRideRow {
 export interface RideDetails {
   ride: Ride | null;
   error: string | null;
+  seatUpdate?: PendingSeatUpdate;
 }
 
 interface SupabaseRideSeatsRow {
@@ -34,6 +45,12 @@ interface SupabaseRideSeatsRow {
 export type RideSeatUpdateResult =
   | { seats: Pick<Ride, 'totalSeats' | 'availableSeats'>; error: null }
   | { seats: null; error: string };
+
+interface PendingSeatUpdate {
+  userId: string;
+  totalSeats: number;
+  result: Observable<RideSeatUpdateResult>;
+}
 
 interface SupabaseRideBookingCount {
   ride_id: string;
@@ -60,6 +77,12 @@ export class RideService {
   private readonly restUrl = inject(SUPABASE_REST_URL).replace(/\/+$/, '');
   private readonly ridesUrl = `${this.restUrl}/rides`;
   private readonly bookingCountsUrl = `${this.restUrl}/rpc/get_confirmed_booking_counts`;
+
+  private readonly pendingSeatUpdates = signal(new Map<string, PendingSeatUpdate>());
+
+  isSeatUpdatePending(rideId: string): boolean {
+    return this.pendingSeatUpdate(rideId) !== undefined;
+  }
 
   getDriverEligibility(): Observable<RideDriverEligibilityIssue[]> {
     const session = this.authService.session();
@@ -122,11 +145,18 @@ export class RideService {
 
   updateTotalSeats(rideId: string, totalSeats: number): Observable<RideSeatUpdateResult> {
     return defer(() => {
-      if (!this.authService.session()) {
+      const userId = this.authService.session()?.user.id;
+      if (!userId) {
         return of({ seats: null, error: UPDATE_RIDE_SEATS_SESSION_ERROR });
       }
 
-      return this.http
+      const key = this.seatUpdateKey(userId, rideId);
+      const pending = this.pendingSeatUpdates().get(key);
+      if (pending) {
+        return pending.result;
+      }
+
+      const update = this.http
         .post<SupabaseRideSeatsRow[]>(`${this.restUrl}/rpc/update_ride_total_seats`, {
           p_ride_id: rideId,
           p_total_seats: totalSeats,
@@ -145,7 +175,21 @@ export class RideService {
           catchError((error: unknown) =>
             of({ seats: null, error: this.updateRideSeatsErrorMessage(error) }),
           ),
+          finalize(() =>
+            this.pendingSeatUpdates.update((updates) => {
+              const remaining = new Map(updates);
+              remaining.delete(key);
+              return remaining;
+            }),
+          ),
+          // Keep tracking a started POST even when the details page is destroyed.
+          shareReplay({ bufferSize: 1, refCount: false }),
         );
+
+      this.pendingSeatUpdates.update((updates) =>
+        new Map(updates).set(key, { userId, totalSeats, result: update }),
+      );
+      return update;
     });
   }
 
@@ -181,16 +225,20 @@ export class RideService {
   }
 
   getRideDetails(id: string): Observable<RideDetails> {
-    return this.getRideById(id).pipe(
-      map((ride) => ({ ride, error: null })),
-      catchError((error: unknown) =>
-        of({
-          ride: null,
-          error:
-            error instanceof HttpErrorResponse && error.status === 404 ? null : LOAD_RIDE_ERROR,
-        }),
-      ),
-    );
+    return defer(() => {
+      // Keep the in-flight result with this read through route activation.
+      const seatUpdate = this.pendingSeatUpdate(id);
+      return this.getRideById(id).pipe(
+        map((ride) => ({ ride, error: null, seatUpdate })),
+        catchError((error: unknown) =>
+          of({
+            ride: null,
+            error:
+              error instanceof HttpErrorResponse && error.status === 404 ? null : LOAD_RIDE_ERROR,
+          }),
+        ),
+      );
+    });
   }
 
   private withAvailableSeats(rows: SupabaseRideRow[]): Observable<Ride[]> {
@@ -232,6 +280,17 @@ export class RideService {
       availableSeats: row.total_seats - confirmedCount,
       status: row.status,
     };
+  }
+
+  private pendingSeatUpdate(rideId: string): PendingSeatUpdate | undefined {
+    const userId = this.authService.session()?.user.id;
+    return userId === undefined
+      ? undefined
+      : this.pendingSeatUpdates().get(this.seatUpdateKey(userId, rideId));
+  }
+
+  private seatUpdateKey(userId: string, rideId: string): string {
+    return `${userId}/${rideId}`;
   }
 
   private updateRideSeatsErrorMessage(error: unknown): string {

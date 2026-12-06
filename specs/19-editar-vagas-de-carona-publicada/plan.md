@@ -34,7 +34,7 @@ Executar uma tarefa por vez pelo `/utf-task`. Em cada tarefa de implementação,
   - **Teste primeiro:** em `ride-details.page.spec.ts`, verificar que a ação aparece para o dono da carona agendada a 61 minutos, que o campo começa com o total atual e que as regras de titularidade, estado, prazo e valores inválidos são refletidas na tela.
   - **Implementação:** adicionar um campo numérico rotulado ao formulário reativo da página existente e aplicar as validações de preenchimento, intervalo e número inteiro.
 
-- [ ] **6. Salvar, atualizar os detalhes e recuperar falhas.**
+- [x] **6. Salvar, atualizar os detalhes e recuperar falhas.**
   - **Teste primeiro:** enviar pela rota normal, impedir envio duplicado enquanto a resposta está pendente e exibir o novo total e a disponibilidade devolvidos pelo servidor. Simular o prazo vencendo com o formulário aberto, conflito de capacidade e falha de rede. Verificar que o valor digitado é preservado e que uma nova tentativa consulta o servidor.
   - **Implementação:** conectar a página ao `RideService`, usar o resultado do salvamento para atualizar os detalhes e anunciar sucesso ou erro com os padrões de feedback existentes.
 

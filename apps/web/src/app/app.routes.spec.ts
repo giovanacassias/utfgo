@@ -103,6 +103,7 @@ describe('app routes', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     httpMock.verify();
   });
 
@@ -178,7 +179,9 @@ describe('app routes', () => {
     );
   });
 
-  it('resolves ride details through the real application route', async () => {
+  it('resolves ride details and saves seats through the real application route', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(Date.parse(rideRow.departure_time) - 61 * 60_000));
     session.update((current) =>
       current ? { ...current, user: { ...current.user, id: driverId, role: 'DRIVER' } } : null,
     );
@@ -200,6 +203,32 @@ describe('app routes', () => {
     expect(harness.fixture.nativeElement.querySelector('main')?.textContent).toContain(
       '2 de 3 vagas disponíveis',
     );
+    const main: HTMLElement = harness.fixture.nativeElement.querySelector('main');
+    const editButton = Array.from(main.querySelectorAll('button')).find(
+      (button) => button.textContent.trim() === 'Editar vagas',
+    );
+    expect(editButton).toBeDefined();
+    editButton!.click();
+    await harness.fixture.whenStable();
+
+    const total = main.querySelector<HTMLInputElement>('form input[type="number"]')!;
+    expect(total.valueAsNumber).toBe(3);
+    total.value = '4';
+    total.dispatchEvent(new Event('input'));
+    const saveButton = main.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    expect(saveButton).not.toBeNull();
+    saveButton!.click();
+
+    const update = httpMock.expectOne({
+      method: 'POST',
+      url: `${restUrl}/rpc/update_ride_total_seats`,
+    });
+    expect(update.request.body).toEqual({ p_ride_id: rideId, p_total_seats: 4 });
+    update.flush([{ total_seats: 4, available_seats: 3 }]);
+    await harness.fixture.whenStable();
+
+    expect(router.url).toBe(`/caronas/${rideId}`);
+    expect(main.textContent).toContain('3 de 4 vagas disponíveis');
   });
 
   it('redirects a malformed ride ID to the not-found page without querying Supabase', async () => {
