@@ -3,6 +3,7 @@ import { Router, RouterLink } from '@angular/router';
 
 import { buildPixCopyPasteCode, formatBrlFromCents } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 type PixAction = 'approve' | 'fail' | 'cancel';
 type CopyState = 'idle' | 'copied' | 'failed';
@@ -16,6 +17,7 @@ const COPY_FAILED_MESSAGE = 'Não foi possível copiar. Selecione o código e co
   templateUrl: './pix-payment.page.html',
 })
 export class PixPaymentPage implements OnInit {
+  protected readonly offline = inject(ConnectionService).offline;
   private readonly walletService = inject(WalletService);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
@@ -124,7 +126,7 @@ export class PixPaymentPage implements OnInit {
   private async run(action: PixAction): Promise<void> {
     const order = this.order();
     const payment = this.payment();
-    if (!order || !payment || this.busy()) {
+    if (this.offline() || !order || !payment || this.busy()) {
       return;
     }
     if (action === 'approve' && this.isAccountBlocked()) {

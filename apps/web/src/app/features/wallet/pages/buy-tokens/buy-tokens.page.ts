@@ -19,6 +19,7 @@ import {
   tokensToAmountCents,
 } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 type QuantityErrorKey = 'required' | 'min' | 'max' | 'decimal' | 'text';
 
@@ -61,6 +62,7 @@ const quantityValidator: ValidatorFn = (control: AbstractControl): ValidationErr
   templateUrl: './buy-tokens.page.html',
 })
 export class BuyTokensPage implements OnInit {
+  protected readonly offline = inject(ConnectionService).offline;
   private readonly walletService = inject(WalletService);
   private readonly router = inject(Router);
 
@@ -114,7 +116,7 @@ export class BuyTokensPage implements OnInit {
   readonly hintMessage = QUANTITY_MESSAGES.required;
 
   readonly canAdvance = computed<boolean>(
-    () => this.tokensCount() !== null && !this.isAccountBlocked() && !this.loading(),
+    () => !this.offline() && this.tokensCount() !== null && !this.isAccountBlocked() && !this.loading(),
   );
 
   constructor() {

@@ -54,7 +54,8 @@
       <p class="font-semibold">{{ message }}</p>
       <button
         type="button"
-        class="min-h-12 w-fit rounded-control bg-secondary px-4 text-small font-semibold text-on-tertiary focus-visible:outline-2 focus-visible:outline-tertiary"
+        class="min-h-12 w-fit rounded-control bg-secondary px-4 text-small font-semibold text-on-tertiary focus-visible:outline-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
+        [disabled]="offline()"
         (click)="retry()"
       >
         Tentar novamente
@@ -207,7 +208,7 @@
               <button
                 type="button"
                 class="min-h-11 rounded-control bg-primary px-4 text-small font-semibold text-on-primary focus-visible:outline-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
-                [disabled]="isAccountBlocked() || loading()"
+                [disabled]="offline() || isAccountBlocked() || loading()"
                 (click)="resumeOrder(transaction.order.id)"
               >
                 Retomar pagamento
@@ -215,7 +216,7 @@
               <button
                 type="button"
                 class="min-h-11 rounded-control border border-danger px-4 text-small font-semibold text-danger focus-visible:outline-2 focus-visible:outline-tertiary disabled:text-text-secondary"
-                [disabled]="loading()"
+                [disabled]="offline() || loading()"
                 (click)="cancelOrder(transaction.order.id)"
               >
                 Cancelar pedido

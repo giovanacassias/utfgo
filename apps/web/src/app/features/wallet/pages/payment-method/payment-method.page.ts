@@ -8,6 +8,7 @@ import {
   tokensToAmountCents,
 } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 interface PurchaseSource {
   /** Set only on a retry: the PENDING Order that receives a new Payment. */
@@ -22,6 +23,7 @@ interface PurchaseSource {
   templateUrl: './payment-method.page.html',
 })
 export class PaymentMethodPage implements OnInit {
+  protected readonly offline = inject(ConnectionService).offline;
   private readonly walletService = inject(WalletService);
   private readonly router = inject(Router);
 
@@ -58,7 +60,11 @@ export class PaymentMethodPage implements OnInit {
 
   readonly canConfirm = computed<boolean>(
     () =>
-      this.source() !== null && !this.isAccountBlocked() && !this.loading() && !this.submitting(),
+      !this.offline() &&
+      this.source() !== null &&
+      !this.isAccountBlocked() &&
+      !this.loading() &&
+      !this.submitting(),
   );
 
   readonly buttonLabel = computed<string>(() => {

@@ -7,6 +7,7 @@ import { catchError, EMPTY, switchMap } from 'rxjs';
 import { CEP_NETWORK_ERROR, CEP_NOT_FOUND_ERROR } from '../../models/meeting-point.model';
 import { CepService } from '../../services/cep.service';
 import { MeetingPointsService } from '../../services/meeting-points.service';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 const CEP_PATTERN = /^\d{5}-?\d{3}$/;
 const NON_BLANK = Validators.pattern(/\S/);
@@ -134,6 +135,7 @@ const ADDRESS_FIELDS = ['street', 'neighborhood', 'cityState'] as const;
   `,
 })
 export class PointCreatePage {
+  protected readonly offline = inject(ConnectionService).offline;
   private readonly formBuilder = inject(FormBuilder);
   private readonly cepService = inject(CepService);
   private readonly meetingPoints = inject(MeetingPointsService);
@@ -178,8 +180,8 @@ export class PointCreatePage {
             lookupCep = nextCep;
           }
           this.lookupError.set(null);
-          this.lookingUpCep.set(cep.valid);
-          if (cep.invalid) {
+          this.lookingUpCep.set(cep.valid && !this.offline());
+          if (cep.invalid || this.offline()) {
             return EMPTY;
           }
 
@@ -223,7 +225,7 @@ export class PointCreatePage {
   }
 
   protected cannotSave(): boolean {
-    return this.form.invalid || this.lookingUpCep() || this.cepInvalid() || this.saving();
+    return this.offline() || this.form.invalid || this.lookingUpCep() || this.cepInvalid() || this.saving();
   }
 
   protected async save(): Promise<void> {

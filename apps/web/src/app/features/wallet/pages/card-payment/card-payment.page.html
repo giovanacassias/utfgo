@@ -42,7 +42,7 @@
       >
         {{ accountBlockMessage() }}
       </p>
-    } @else if (error(); as message) {
+    } @else if (error() ?? (paymentSetupPending() ? 'A preparação do pagamento está pendente.' : null); as message) {
       <div
         data-error
         role="alert"
@@ -52,7 +52,7 @@
         <button
           type="button"
           data-retry
-          [disabled]="busy()"
+          [disabled]="offline() || busy()"
           class="min-h-11 rounded-control border border-danger px-4 text-small font-semibold text-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:text-text-secondary"
           (click)="retry()"
         >
