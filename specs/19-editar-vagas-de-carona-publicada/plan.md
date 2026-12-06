@@ -18,7 +18,7 @@ Executar uma tarefa por vez pelo `/utf-task`. Em cada tarefa de implementação,
   - **Teste primeiro:** com sessão autenticada e relógio controlado, aceitar o dono da carona `SCHEDULED` a 61 minutos da saída. Rejeitar outro usuário, ausência de sessão, estado diferente e tentativas a exatamente 60 minutos ou menos.
   - **Implementação:** criar uma operação de edição que receba somente o ID e o novo total. Revalidar identidade, estado e prazo no banco no momento da gravação, inclusive após espera por bloqueio. Aplicar as mesmas regras às gravações via atualização de `total_seats`.
 
-- [ ] **2. Validar o total com as reservas gravadas.**
+- [x] **2. Validar o total com as reservas gravadas.**
   - **Teste primeiro:** aceitar somente inteiros de 1 a 4. Com uma reserva confirmada, aumentar de 2 para 4 e retornar 3 vagas livres. Com duas confirmadas e três pendentes, reduzir de 4 para 2 e retornar 0 vagas livres, preservando as cinco reservas. Rejeitar a redução para 1, além de valor ausente, 0, 5 e 2,5.
   - **Implementação:** validar o valor recebido antes de convertê-lo para inteiro. Na mesma transação, usar a contagem atual de `CONFIRMED`, gravar o novo total e retornar o total e a disponibilidade calculada.
 

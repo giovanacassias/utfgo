@@ -53,7 +53,7 @@ BEGIN
     END;
 
     BEGIN
-      PERFORM public.update_ride_total_seats(scenario.ride_id, 3);
+      PERFORM public.update_ride_total_seats(scenario.ride_id, '3'::jsonb);
       RAISE EXCEPTION 'RPC accepted for % (expected %)', scenario.ride_id, scenario.expected_message;
     EXCEPTION WHEN SQLSTATE 'PT409' THEN
       IF SQLERRM <> scenario.expected_message THEN
@@ -68,7 +68,7 @@ DO $$
 DECLARE
   ride_id constant uuid := '19000000-0000-4000-8000-000000000061';
 BEGIN
-  IF public.update_ride_total_seats(ride_id, 3) IS DISTINCT FROM 3 THEN
+  IF (SELECT result.total_seats FROM public.update_ride_total_seats(ride_id, '3'::jsonb) AS result) IS DISTINCT FROM 3 THEN
     RAISE EXCEPTION 'Owner RPC did not return the saved total at 61 minutes';
   END IF;
 
@@ -83,7 +83,7 @@ BEGIN
 
   PERFORM pg_catalog.set_config('request.jwt.claims', '{"sub":"19000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
   BEGIN
-    PERFORM public.update_ride_total_seats(ride_id, 1);
+    PERFORM public.update_ride_total_seats(ride_id, '1'::jsonb);
     RAISE EXCEPTION 'RPC accepted another user';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
@@ -131,7 +131,7 @@ DECLARE
   ride_id constant uuid := '19000000-0000-4000-8000-000000000061';
 BEGIN
   BEGIN
-    PERFORM public.update_ride_total_seats(ride_id, 1);
+    PERFORM public.update_ride_total_seats(ride_id, '1'::jsonb);
     RAISE EXCEPTION 'RPC accepted an authenticated role without an authenticated user';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
@@ -149,7 +149,7 @@ SET LOCAL ROLE anon;
 DO $$
 BEGIN
   BEGIN
-    PERFORM public.update_ride_total_seats('19000000-0000-4000-8000-000000000061', 1);
+    PERFORM public.update_ride_total_seats('19000000-0000-4000-8000-000000000061', '1'::jsonb);
     RAISE EXCEPTION 'RPC accepted an anonymous role';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
