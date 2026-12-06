@@ -79,28 +79,28 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 ### Must Have (Escopo Obrigatório)
 
 ### US01 — [título] · `Must|Should|Could Have` · `S|M|L` · Status: `Draft`
-- **US01 — Cadastro e Autenticação de Usuário** · `M` · Status: `Ready`
+- **US01 — Cadastro e Autenticação de Usuário** · `M` · Status: `Live`
   Como usuário, quero criar e acessar conta usando e-mail institucional e código OTP, para autenticação segura passwordless.
 - **US02 — Compra de Fichas na Carteira Digital** · `M` · Status: `Ready`
   Como passageiro, quero comprar fichas via Pix ou Cartão com confirmação assíncrona (webhook), para saldo de reservas.
 - **US03 — Homologação de Perfil de Condutor** · `M` · Status: `Draft`
   Como passageiro >18 anos, quero enviar CNH e CRLV, para aprovação de perfil de condutor pelo administrador.
-- **US04 — Gestão de Pontos de Encontro** · `S` · Status: `Draft`
+- **US04 — Gestão de Pontos de Encontro** · `S` · Status: `Live`
   Como administrador, quero cadastrar e desativar pontos (soft delete), para restringir caronas a locais válidos.
-- **US05 — Publicação de Carona** · `M` · Status: `Draft`
-  Como condutor, quero publicar carona (sentido, data, hora, vagas, ponto) com 1h30 de antecedência mínima.
+- **US05 — Publicação de Carona** · `M` · Status: `Ready`
+  Como condutor, quero publicar carona (sentido, data, hora, vagas, ponto) com 1h30 de antecedência mínima, consultar minhas caronas e abrir seus detalhes. O formulário exige perfil de condutor aprovado, vagas inteiras de 1 a 4 e ponto ativo; o servidor aplica as regras de autorização e intervalo mínimo. A lista inclui todos os estados, e os detalhes usam contagem agregada autorizada de reservas confirmadas sem expor reservas individuais. A implementação frontend está integrada; a aplicação das migrations no Supabase remoto permanece pendente.
 - **US06 — Busca e Reserva de Vaga** · `M` · Status: `Draft`
-  Como passageiro, quero filtrar caronas e reter ficha para solicitar reserva, aguardando aceite (com estorno em 5min).
+  Como passageiro, quero filtrar caronas e reter ficha para solicitar reserva, aguardando aceite (cancelamento livre e estorno integral enquanto pendente).
 - **US07 — Gestão da Carona e Presença** · `M` · Status: `Draft`
   Como condutor, quero iniciar carona (após marcar presenças/ausências) e finalizá-la, disparando prazos de pagamento.
 - **US08 — Cancelamento de Reserva Confirmada** · `S` · Status: `Draft`
   Como passageiro, quero cancelar reserva confirmada (estorno total se >1h; perda e +2 pontos na carteira se <1h).
 - **US11 — Aceitar/Recusar Reserva** · `M` · Status: `Draft`
   Como condutor, quero aceitar ou recusar reservas pendentes (recusa esgota vaga ou expira solicitações).
-- **US12 — Editar Vagas de Carona Publicada** · `S` · Status: `Draft`
-  Como condutor, quero aumentar ou reduzir vagas não preenchidas com >1h de antecedência (máx 4 vagas).
-- **US13 — Cancelamento de Carona pelo Condutor** · `M` · Status: `Draft`
-  Como condutor, quero cancelar carona (sem penalidade se >1h; estorno geral e +2 pontos ao condutor se <1h).
+- **US12 — Editar Vagas de Carona Publicada** · `S` · Status: `Live`
+  Como condutor, quero editar o total de vagas da minha carona agendada quando faltarem mais de 60 minutos. O total deve ser inteiro, de 1 a 4, e cobrir todas as reservas confirmadas. Uma redução preserva as reservas confirmadas e as solicitações pendentes. A implementação foi validada localmente. A aplicação das migrações no Supabase remoto ainda precisa ser verificada.
+- **US13 — Cancelamento de Carona pelo Condutor** · `M` · Status: `Ready`
+  Como condutor, quero cancelar minha carona agendada antes da saída. O cancelamento devolve as fichas das reservas pendentes e confirmadas. Com 60 minutos ou mais de antecedência, o condutor fica isento. Com menos de 60 minutos, sua carteira recebe 2 pontos. A implementação foi testada localmente e aguarda revisão antes da publicação.
 - **US14 — Expiração por Falta de Início** · `S` · Status: `Draft`
   Como sistema, quero expirar caronas 1h após agendamento sem início, estornando reservas e punindo condutor (4 pts).
 - **US15 — Expiração por Falta de Finalização** · `S` · Status: `Draft`
@@ -115,6 +115,8 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
   Como usuário, quero atualizar documentos vencidos, reativando a publicação (mas não uso) de caronas.
 - **US20 — Alterar Status do Usuário** · `S` · Status: `Draft`
   Como admin, quero suspender, banir ou reativar granularmente o acesso de infratores com motivo logado.
+- **US21 — Autenticação com Supabase Auth, Guard e Interceptor** · `M` · Status: `Live`
+  Como membro da comunidade acadêmica da UTFPR, quero criar conta, entrar com e-mail institucional e senha, manter minha sessão ao recarregar e sair pelo Supabase Auth, com proteção de rotas por guard e envio automático de JWT por interceptor, para usar minha identidade real em todo o aplicativo.
 
 **Como** [perfil], **eu quero** [ação] **para que** [objetivo].
 ### Should Have (Escopo Flexível)
@@ -137,13 +139,13 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 | ID | Regra |
 | :-- | :---- |
 | RN01 | |
-| **RN01** | Autenticação exclusiva via e-mail institucional validado (passwordless OTP). |
+| **RN01** | Autenticação exclusiva via e-mail institucional da UTFPR (`@alunos.utfpr.edu.br`, `@utfpr.edu.br`) e senha (mínimo de 8 caracteres) via Supabase Auth (substituindo o OTP simulado local do MVP). |
 | **RN02** | Condutor exige conta de passageiro ativa, ser maior de 18 anos, CNH e CRLV. |
 | **RN03** | CPF, CNH e CRLV precisam de aprovação manual do Administrador. |
 | **RN04** | Documento de condutor vencido bloqueia novas caronas, mantendo permissões de passageiro e caronas agendadas intactas. |
 | **RN05/06** | Fichas (créditos) compradas apenas via gateway, não de forma arbitrária. Valor Fixo: R$ 2,00. |
 | **RN11** | É proibido oferecer ou reservar duas caronas com menos de 30 minutos de intervalo de agenda. |
-| **RN13/14** | Cancelamento antecipado (>1h) é isento; cancelamento tardio (<1h) gera +2 pontos de penalidade. |
+| **RN13/14** | Cancelamento antecipado (>1h) é isento; cancelamento tardio (<1h) gera +2 pontos de penalidade. Na US13, exatamente 60 minutos de antecedência é isento. |
 | **RN17/19** | Atingir 10 pontos na carteira suspende a função (reservar ou ofertar) por 1 mês automático. |
 | **RN21** | No-show de passageiro na origem retém 100% da ficha sem pontos adicionais de penalidade. |
 | **RN22** | No-show de condutor (carona expirada por falta de início): 4 pontos de penalidade. |
@@ -175,7 +177,7 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 ## ⚙️ 7. Requisitos Não Funcionais (Qualidade)
 
 > Só os que você consegue justificar na defesa.
-- **RNF01:** Segurança: Autenticação via OTP por e-mail institucional restrito (JWT + Refresh Token).
+- **RNF01:** Segurança: Autenticação via Supabase Auth com e-mail institucional restrito e emissão de JWT (`Authorization: Bearer <token>` injetado por interceptor funcional).
 - **RNF03/04:** Segurança/Auditoria: HTTPS rígido e geração de log em acessos a documentos (CPF/CNH/CRLV).
 - **RNF05:** Segurança: Role-Based Access Control (RBAC) no nível das requisições de API (Guards/Pipes).
 - **RNF06:** Segurança: Dados sensíveis de cartão gerenciados unicamente pelo gateway de pagamento (sandbox).
@@ -196,3 +198,4 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 | :--- | :----- | :---------- |
 | | 1.0.0 | Versão inicial via `/utf-prd` |
 | 2026-09-20 | 1.0.0 | Versão inicial gerada por entrevista /utf-prd (Fluxo fechado, escopo completo) |
+| 2026-11-30 | 1.1.0 | Inclusão da US21 e atualização de RN01/RNF01 para autenticação via Supabase Auth com e-mail institucional e senha. |

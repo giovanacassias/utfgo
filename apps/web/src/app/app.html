@@ -1,0 +1,12 @@
+<h1 class="sr-only">Hello, web — UTFgo Design Tokens</h1>
+<div role="status" aria-live="polite" aria-atomic="true" class="sticky top-0 z-40">
+  @if (offline()) {
+    <p
+      class="border-b border-border bg-warning-surface px-4 py-3 text-center text-small text-text-primary"
+    >
+      <strong>Sem internet.</strong> Reconecte-se para atualizar dados e concluir ações como entrar,
+      publicar caronas ou comprar fichas.
+    </p>
+  }
+</div>
+<router-outlet />
