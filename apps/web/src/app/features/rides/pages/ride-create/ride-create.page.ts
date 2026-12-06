@@ -1,27 +1,20 @@
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import {
-  AbstractControl,
-  FormBuilder,
-  ReactiveFormsModule,
-  ValidationErrors,
-  ValidatorFn,
-  Validators,
-} from '@angular/forms';
+import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 
 import { MeetingPointsService } from '../../../meeting-points/services/meeting-points.service';
 import {
   campusLocalDateTimeToIso,
+  MAX_TOTAL_SEATS,
+  MIN_TOTAL_SEATS,
   RideValidationIssue,
   validateRidePublication,
 } from '../../models/ride-validation';
 import { RideDirection } from '../../models/ride.model';
 import { RideDriverEligibilityIssue } from '../../models/ride-eligibility';
 import { RideService } from '../../services/ride.service';
-
-const INTEGER_SEATS: ValidatorFn = (control: AbstractControl): ValidationErrors | null =>
-  control.value === null || Number.isInteger(control.value) ? null : { integer: true };
+import { totalSeatsValidators } from '../../total-seats-validators';
 
 const ELIGIBILITY_MESSAGES: Record<RideDriverEligibilityIssue, string> = {
   ACCOUNT_NOT_ACTIVE: 'Sua conta não está ativa. Entre em contato com o suporte.',
@@ -126,8 +119,8 @@ const VALIDATION_MESSAGES: Record<RideValidationIssue, string> = {
             <input
               id="ride-total-seats"
               type="number"
-              min="1"
-              max="4"
+              [min]="minTotalSeats"
+              [max]="maxTotalSeats"
               step="1"
               formControlName="totalSeats"
               required
@@ -221,15 +214,13 @@ export class RideCreatePage implements OnInit {
   protected readonly fieldClass =
     'min-h-12 w-full rounded-control border border-border bg-background px-3 text-text-primary focus-visible:outline-2 focus-visible:outline-tertiary';
 
+  protected readonly minTotalSeats = MIN_TOTAL_SEATS;
+  protected readonly maxTotalSeats = MAX_TOTAL_SEATS;
+
   protected readonly form = this.formBuilder.group({
     direction: this.formBuilder.control<RideDirection | ''>('', [Validators.required]),
     departureTime: this.formBuilder.nonNullable.control('', [Validators.required]),
-    totalSeats: this.formBuilder.control<number | null>(null, [
-      Validators.required,
-      Validators.min(1),
-      Validators.max(4),
-      INTEGER_SEATS,
-    ]),
+    totalSeats: this.formBuilder.control<number | null>(null, totalSeatsValidators),
     meetingPointId: this.formBuilder.nonNullable.control('', [Validators.required]),
   });
 

@@ -97,8 +97,8 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
   Como passageiro, quero cancelar reserva confirmada (estorno total se >1h; perda e +2 pontos na carteira se <1h).
 - **US11 — Aceitar/Recusar Reserva** · `M` · Status: `Draft`
   Como condutor, quero aceitar ou recusar reservas pendentes (recusa esgota vaga ou expira solicitações).
-- **US12 — Editar Vagas de Carona Publicada** · `S` · Status: `Ready`
-  Como condutor, quero aumentar ou reduzir vagas não preenchidas com >1h de antecedência (máx 4 vagas).
+- **US12 — Editar Vagas de Carona Publicada** · `S` · Status: `Live`
+  Como condutor, quero editar o total de vagas da minha carona agendada quando faltarem mais de 60 minutos. O total deve ser inteiro, de 1 a 4, e cobrir todas as reservas confirmadas. Uma redução preserva as reservas confirmadas e as solicitações pendentes. A implementação foi validada localmente. A aplicação das migrações no Supabase remoto ainda precisa ser verificada.
 - **US13 — Cancelamento de Carona pelo Condutor** · `M` · Status: `Ready`
   Como condutor, quero cancelar carona (sem penalidade se >1h; estorno geral e +2 pontos ao condutor se <1h).
 - **US14 — Expiração por Falta de Início** · `S` · Status: `Draft`

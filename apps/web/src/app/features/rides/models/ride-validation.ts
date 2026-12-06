@@ -1,5 +1,8 @@
 import { Ride, RideStatus } from './ride.model';
 
+export const MIN_TOTAL_SEATS = 1;
+export const MAX_TOTAL_SEATS = 4;
+
 const MINIMUM_DEPARTURE_LEAD_TIME_MS = 90 * 60 * 1000;
 const MINIMUM_RIDE_INTERVAL_MS = 30 * 60 * 1000;
 const ACTIVE_RIDE_STATUSES: readonly RideStatus[] = ['SCHEDULED', 'IN_PROGRESS'];
@@ -116,8 +119,8 @@ export function validateRidePublication(
   if (
     input.totalSeats === null ||
     !Number.isInteger(input.totalSeats) ||
-    input.totalSeats < 1 ||
-    input.totalSeats > 4
+    input.totalSeats < MIN_TOTAL_SEATS ||
+    input.totalSeats > MAX_TOTAL_SEATS
   ) {
     issues.push('INVALID_TOTAL_SEATS');
   }

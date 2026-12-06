@@ -244,7 +244,7 @@ erDiagram
         string meetingPointId FK
         string direction
         datetime departureTime
-        int totalSeats
+        int totalSeats "1 a 4, cobre as reservas confirmadas"
         string status
         datetime createdAt
     }
@@ -312,9 +312,14 @@ Estas regras descrevem o que as policies de acesso do Supabase devem garantir qu
 | Autenticação | `/entrar`, `/criar-conta` | `guestGuard`, `authGuard` | `AuthService`, `SUPABASE_CLIENT` | US21 |
 | Carteira (consulta) | `/cofrinho` | `authGuard` | `WalletService` → Supabase PostgREST | US02 |
 | Caronas (lista, publicação e detalhes) | `/caronas`, `/caronas/nova`, `/caronas/:id` | `authGuard` | `RideService`, `MeetingPointsService` → Supabase PostgREST; vagas disponíveis via agregado autorizado de reservas confirmadas | US05 |
+| Edição de vagas | `/caronas/:id` | `authGuard` | `RideService` → RPC `update_ride_total_seats` | US12 |
 | Pontos de encontro | `/pontos-de-encontro` | `authGuard`, `adminGuard` | `MeetingPointsService` → Supabase PostgREST | US04 |
 
 O `authInterceptor` acrescenta as credenciais exigidas somente às requisições Supabase. Os serviços da aplicação isolam os contratos PostgREST dos componentes; operações de pagamento não são executadas nesta etapa. As migrations da US05 versionadas em `supabase/migrations/` ainda precisam ser aplicadas e verificadas no projeto Supabase remoto.
+
+Na edição de vagas (US12), o `RideService` envia `POST /rest/v1/rpc/update_ride_total_seats` com o ID da carona (`p_ride_id`) e o novo total numérico (`p_total_seats`). A RPC autenticada retorna uma linha com `total_seats` e `available_seats`. O banco exige que o editor seja o dono da carona agendada, que faltem mais de 60 minutos para a saída e que o total inteiro de 1 a 4 cubra as reservas confirmadas.
+
+A edição e a confirmação de reservas disputam o bloqueio da mesma linha de `rides` e verificam a capacidade após o bloqueio. A redução altera o total da carona e preserva as reservas confirmadas e as solicitações pendentes. As migrações e o esquema consolidado da US12 foram validados em PostgreSQL 18 local. A aplicação no Supabase remoto ainda precisa ser verificada.
 
 ---
 
