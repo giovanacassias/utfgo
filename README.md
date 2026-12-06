@@ -19,39 +19,27 @@ O UTFgo conecta membros da comunidade acadêmica que desejam oferecer caronas a 
 
 ---
 
-📦 Stack Tecnológica Definida no Documento:
-Aqui está a tabela com a stack tecnológica exatamente como definida no documento:
+## Stack
 
-> O backend NestJS/Prisma e a documentação Swagger abaixo representam a arquitetura planejada, não serviços implementados. A aplicação executável atual é `apps/web`, que usa Supabase Auth e PostgREST; não há uma API local.
+- Angular standalone com Signals e RxJS
+- Tailwind CSS e [tokens de design](docs/design-tokens.md)
+- Supabase Auth para sessão e Supabase Postgres/PostgREST para dados e políticas de acesso
+- Angular Service Worker para instalação como PWA e abertura da interface offline
+- Vitest e ESLint para testes e lint
 
-| Camada / Componente | Tecnologia Escolhida | Versão / Detalhes de Implementação |
-| :--- | :--- | :--- |
-| **Backend** | **NestJS** | v12 (Arquitetura em camadas: Controllers, Services e Modules) |
-| **Linguagem Base** | **TypeScript** | Utilizada no backend e no frontend |
-| **ORM** | **Prisma ORM** | Modelagem relacional e migrations |
-| **Banco de Dados (Motor)** | **PostgreSQL** | v16 |
-| **Banco Local (Dev)** | **Docker** | Container `postgres:16-alpine` na porta 5432 |
-| **Banco no CI** | **GitHub Actions** | Service Container oficial do PostgreSQL |
-| **Banco em Nuvem (Prod)** | **Neon.tech** | PostgreSQL Serverless com Connection Pooling (PgBouncer) |
-| **Frontend** | **Angular** | v22 (Standalone nativo, Signals, `@if`/`@for`, `inject()`) |
-| **Estilização / UI** | **Vanilla CSS** | Estruturado via Tokens de Design (CSS Custom Properties) |
-| **Testes** | **Vitest** | Unificado para testes unitários no Frontend e Backend |
-| **Testes de Integração / E2E**| **Supertest** | Integrado ao Vitest na API |
-| **Linting** | **ESLint** | Validação estática de código (`apps/web`) |
-| **Autenticação** | **JWT** | Stateless via Bearer Token (`JwtAuthGuard`) |
-| **Controle de Acesso** | **Guards de Roles** | `@Roles()` com os papéis `PASSENGER`, `DRIVER` e `ADMIN` |
-| **Gateway de Pagamento** | **Mercado Pago** | Ambiente Sandbox (Pix e BRL) com Webhooks assinados (HMAC SHA256) |
-| **Documentação da API** | **OpenAPI / Swagger** | Gerada dinamicamente via decorators e servida em `/docs` |
-| **Estrutura de Código** | **Monorepo** | Frontend executável em `apps/web`; backend próprio planejado |
----
+## Em produção
 
-## 🚀 Em Produção
+[Abrir o UTFgo no Render](https://utfgo.onrender.com/)
 
-- **Aplicação:** *(A ser implantada)*
-- **API (Swagger):** *(A ser implantada)*
+Com internet, abra o app no navegador do celular e use a opção de instalação. Depois do primeiro acesso, o service worker permite reabrir a interface sem conexão. As ações que consultam ou alteram dados no servidor precisam de internet.
 
----
+## Execução local
 
-## 💻 Quick Start
+Com Node.js 24 e npm, rode na raiz do repositório:
 
-*(Instruções de execução local serão geradas na Atividade 06)*
+```bash
+npm ci
+npm run dev
+```
+
+Abra [http://localhost:4200](http://localhost:4200/). O frontend usa Supabase para autenticação e dados. Os comandos `npm run build`, `npm test` e `npm run lint` também rodam a partir da raiz do monorepo.
