@@ -112,9 +112,9 @@ Priorizar o arranjo mobile abaixo de 1024 px e a composição desktop a partir d
 
 ## Identidade PWA
 
-Estes valores registram a identidade planejada para a entrega do manifesto; não significam que o PWA já esteja implementado.
+O manifesto do UTFgo usa os valores abaixo.
 
-| Propriedade | Valor planejado |
+| Propriedade | Valor |
 |---|---|
 | Nome | UTFgo — Carona universitária |
 | Nome curto | UTFgo |
@@ -122,7 +122,7 @@ Estes valores registram a identidade planejada para a entrega do manifesto; não
 | `background_color` | `#FFFFFF` |
 | `display` | `standalone` |
 | `start_url` | `/` |
-| Ícones | Exportar ícone quadrado da marca em 192 × 192 e 512 × 512 px na etapa de implementação. |
+| Ícones | Logotipo UTFgo em Plus Jakarta Sans ExtraBold, com fundo `#121214`, letras `#FFFFFF` e destaque `#FCB900`. PNG de 192 × 192 e 512 × 512 px, com margem para os recortes do sistema. |
 
 ## Framework CSS
 
