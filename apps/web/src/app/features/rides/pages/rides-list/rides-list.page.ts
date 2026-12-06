@@ -1,12 +1,20 @@
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
-import { finalize } from 'rxjs';
+import { catchError, map, of, startWith, Subject, switchMap } from 'rxjs';
 
 import { Ride, RideStatus } from '../../models/ride.model';
 import { RideService } from '../../services/ride.service';
 
 const LOAD_ERROR = 'Não foi possível carregar suas caronas. Tente novamente.';
+interface RidesListState {
+  rides: Ride[];
+  loading: boolean;
+  error: string | null;
+}
+
+const LOADING_RIDES: RidesListState = { rides: [], loading: true, error: null };
 const ACTIVE_RIDE_STATUSES: readonly RideStatus[] = ['SCHEDULED', 'IN_PROGRESS'];
 
 const RIDE_STATUS_LABELS: Record<RideStatus, string> = {
@@ -127,15 +135,28 @@ const RIDE_STATUS_LABELS: Record<RideStatus, string> = {
     </section>
   `,
 })
-export class RidesListPage implements OnInit {
+export class RidesListPage {
   private readonly rideService = inject(RideService);
-  private readonly _rides = signal<Ride[]>([]);
+  private readonly reload = new Subject<void>();
   protected readonly rideCreated =
     inject(Router).currentNavigation()?.extras.info === 'ride-created';
+  private readonly listState = toSignal(
+    this.reload.pipe(
+      startWith(undefined),
+      switchMap(() =>
+        this.rideService.getMyRides().pipe(
+          map((rides): RidesListState => ({ rides, loading: false, error: null })),
+          catchError(() => of({ rides: [], loading: false, error: LOAD_ERROR })),
+          startWith(LOADING_RIDES),
+        ),
+      ),
+    ),
+    { requireSync: true },
+  );
 
-  protected readonly rides = this._rides.asReadonly();
-  protected readonly loading = signal(false);
-  protected readonly error = signal<string | null>(null);
+  protected readonly rides = computed(() => this.listState().rides);
+  protected readonly loading = computed(() => this.listState().loading);
+  protected readonly error = computed(() => this.listState().error);
 
   protected readonly upcomingRides = computed(() =>
     this.rides()
@@ -149,31 +170,12 @@ export class RidesListPage implements OnInit {
       .sort((left, right) => Date.parse(right.departureTime) - Date.parse(left.departureTime)),
   );
 
-  ngOnInit(): void {
-    this.loadRides();
-  }
-
   protected retry(): void {
-    this.loadRides();
+    this.reload.next();
   }
 
   protected statusLabel(status: RideStatus): string {
     return RIDE_STATUS_LABELS[status];
   }
 
-  private loadRides(): void {
-    this.loading.set(true);
-    this.error.set(null);
-
-    this.rideService
-      .getMyRides()
-      .pipe(finalize(() => this.loading.set(false)))
-      .subscribe({
-        next: (rides) => this._rides.set(rides),
-        error: () => {
-          this._rides.set([]);
-          this.error.set(LOAD_ERROR);
-        },
-      });
-  }
 }

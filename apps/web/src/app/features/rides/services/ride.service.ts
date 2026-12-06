@@ -2,12 +2,15 @@ import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http
 import { inject, Injectable, signal } from '@angular/core';
 import {
   catchError,
+  combineLatest,
   defer,
+  filter,
   finalize,
   map,
   Observable,
   of,
   shareReplay,
+  startWith,
   switchMap,
   tap,
   throwError,
@@ -65,6 +68,12 @@ interface PendingSeatUpdate {
   result: Observable<RideSeatUpdateResult>;
 }
 
+interface PendingRideCancellation {
+  driverId: string;
+  rideId: string;
+  result: Observable<RideCancellationResult>;
+}
+
 interface SupabaseRideBookingCount {
   ride_id: string;
   confirmed_count: number;
@@ -98,9 +107,7 @@ export class RideService {
   private readonly bookingCountsUrl = `${this.restUrl}/rpc/get_confirmed_booking_counts`;
 
   private readonly pendingSeatUpdates = signal(new Map<string, PendingSeatUpdate>());
-  private readonly pendingCancellations = signal(
-    new Map<string, Observable<RideCancellationResult>>(),
-  );
+  private readonly pendingCancellations = signal(new Map<string, PendingRideCancellation>());
 
   isSeatUpdatePending(rideId: string): boolean {
     return this.pendingSeatUpdate(rideId) !== undefined;
@@ -225,7 +232,7 @@ export class RideService {
       const key = this.rideMutationKey(userId, rideId);
       const pending = this.pendingCancellations().get(key);
       if (pending) {
-        return pending;
+        return pending.result;
       }
 
       const cancellation = this.http
@@ -251,7 +258,7 @@ export class RideService {
         );
 
       this.pendingCancellations.update((cancellations) =>
-        new Map(cancellations).set(key, cancellation),
+        new Map(cancellations).set(key, { driverId: userId, rideId, result: cancellation }),
       );
       return cancellation;
     });
@@ -262,15 +269,44 @@ export class RideService {
   }
 
   getMyRides(): Observable<Ride[]> {
-    const driverId = this.authService.session()?.user.id;
-    if (!driverId) {
-      return throwError(() => this.unauthorizedError());
-    }
+    return defer(() => {
+      const driverId = this.authService.session()?.user.id;
+      if (!driverId) {
+        return throwError(() => this.unauthorizedError());
+      }
 
-    const url = `${this.ridesUrl}?driver_id=eq.${encodeURIComponent(driverId)}&select=${RIDE_COLUMNS}`;
-    return this.http
-      .get<SupabaseRideRow[]>(url)
-      .pipe(switchMap((rows) => this.withAvailableSeats(rows)));
+      const url = `${this.ridesUrl}?driver_id=eq.${encodeURIComponent(driverId)}&select=${RIDE_COLUMNS}`;
+      const rides = this.http
+        .get<SupabaseRideRow[]>(url)
+        .pipe(switchMap((rows) => this.withAvailableSeats(rows)));
+      const pending = [...this.pendingCancellations().values()].filter(
+        (cancellation) => cancellation.driverId === driverId,
+      );
+      if (pending.length === 0) {
+        return rides;
+      }
+
+      // A read started during cancellation can return a snapshot from before the POST committed.
+      const cancelledIds = combineLatest(
+        pending.map(({ rideId, result }) =>
+          result.pipe(
+            filter(({ cancellation }) => cancellation !== null),
+            map(() => rideId),
+            startWith(null),
+          ),
+        ),
+      );
+      return combineLatest([cancelledIds, rides]).pipe(
+        filter(() => this.authService.session()?.user.id === driverId),
+        map(([ids, list]): Ride[] =>
+          list.map((ride) =>
+            ids.includes(ride.id)
+              ? { ...ride, status: 'CANCELLED', availableSeats: ride.totalSeats }
+              : ride,
+          ),
+        ),
+      );
+    });
   }
 
   getRideById(id: string): Observable<Ride> {
@@ -358,7 +394,7 @@ export class RideService {
     const userId = this.authService.session()?.user.id;
     return userId === undefined
       ? undefined
-      : this.pendingCancellations().get(this.rideMutationKey(userId, rideId));
+      : this.pendingCancellations().get(this.rideMutationKey(userId, rideId))?.result;
   }
 
   private readCancellationResult(body: unknown): RideCancellationResult {

@@ -12,7 +12,7 @@ Base local `45a415a` da `develop`, que integra a US12. Branch `feature/20-cancel
 - [x] **2. Integrar o cancelamento ao `RideService`.**
   - Testar primeiro o POST autenticado, o retorno de cancelamento realizado e já concluído, a ausência de sessão e os erros de prazo, estado, permissão e rede.
   - Usar o interceptor HTTP e o padrão do serviço para devolver estado e resultado confirmados. A página recebe apenas o necessário para mostrar o desfecho.
-- [ ] **3. Entregar a confirmação e o resultado nos detalhes da carona.**
+- [x] **3. Entregar a confirmação e o resultado nos detalhes da carona.**
   - Testar primeiro a entrada pela rota normal, apresentação para o dono antes da saída, desistência, prevenção de envio duplicado, erro com nova tentativa e confirmação pelo servidor. Verificar o histórico por meio das regras da lista existente.
   - Conectar a ação em `/caronas/:id` ao serviço. Informar o prazo da penalidade antes da confirmação e atualizar o estado com a resposta. Preservar os comportamentos de edição de vagas e de navegação da US12.
 
