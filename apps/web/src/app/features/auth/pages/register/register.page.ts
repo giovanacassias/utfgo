@@ -13,6 +13,7 @@ import { AuthService } from '../../../../core/auth/auth.service';
 import { evaluatePasswordStrength } from '../../../../core/auth/password-strength';
 import { sanitizeReturnUrl } from '../../../../core/auth/return-url.util';
 import { PasswordStrengthBarComponent } from '../../components/password-strength-bar/password-strength-bar.component';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 const AUTH_FALLBACK_ERROR =
   'Não foi possível concluir a autenticação. Verifique sua conexão e tente novamente.';
@@ -170,7 +171,7 @@ const AUTH_FALLBACK_ERROR =
 
             <button
               type="submit"
-              [disabled]="isSubmitting()"
+              [disabled]="offline() || isSubmitting()"
               class="min-h-12 rounded-control bg-primary px-4 py-3 text-small font-bold text-on-primary
                      hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2
                      focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
@@ -194,6 +195,7 @@ const AUTH_FALLBACK_ERROR =
   `,
 })
 export class RegisterPage {
+  protected readonly offline = inject(ConnectionService).offline;
   private readonly authService = inject(AuthService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
@@ -277,7 +279,7 @@ export class RegisterPage {
   }
 
   protected async register(): Promise<void> {
-    if (this.isSubmitting()) {
+    if (this.offline() || this.isSubmitting()) {
       return;
     }
 

@@ -61,7 +61,7 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
 - [x] **ID2:** Projetar interfaces responsivas com a abordagem Mobile-First, garantindo que o layout se adapte perfeitamente a diferentes resoluções (celulares, tablets e desktops).
   A casca usa gaveta no mobile e navegação lateral no desktop. A listagem de pontos adapta a grade a partir de `md`. A evidência vem do código.
 - [ ] **ID3:** Projetar a experiência de aplicativo nativo (PWA), configurando o manifest.webmanifest (ícones, cores de tema, splash screen e modo de exibição standalone) e prevendo o comportamento visual da interface em estados offline.
-  Há ícones em `apps/web/public`. Manifesto, instalação standalone, splash e experiência offline seguem pendentes.
+  O manifesto define os ícones, as cores e o modo standalone. O service worker permite reabrir a interface sem rede depois do primeiro acesso. Em modo offline, o app avisa sobre a conexão e desabilita ações que dependem do servidor. A instalação e a reabertura em modo avião ainda precisam ser verificadas em um celular.
 
 ## RA2 — Componentização e UI Declarativa Moderna
 

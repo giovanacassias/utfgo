@@ -1,6 +1,7 @@
-import { Component, input, output } from '@angular/core';
+import { Component, inject, input, output } from '@angular/core';
 
 import { MeetingPoint } from '../../models/meeting-point.model';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 @Component({
   selector: 'app-point-card',
@@ -21,8 +22,9 @@ import { MeetingPoint } from '../../models/meeting-point.model';
       <p class="text-small text-text-secondary">{{ meetingPoint.address }}</p>
       <button
         type="button"
-        class="min-h-12 self-start rounded-control border border-border px-3 text-small font-semibold text-text-primary hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary"
+        class="min-h-12 self-start rounded-control border border-border px-3 text-small font-semibold text-text-primary enabled:hover:bg-surface-muted disabled:bg-control-disabled disabled:text-text-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary"
         [attr.aria-label]="(meetingPoint.isActive ? 'Desativar ' : 'Reativar ') + meetingPoint.name"
+        [disabled]="offline()"
         (click)="toggleStatus.emit(meetingPoint.id)"
       >
         {{ meetingPoint.isActive ? 'Desativar' : 'Reativar' }}
@@ -31,6 +33,7 @@ import { MeetingPoint } from '../../models/meeting-point.model';
   `,
 })
 export class PointCardComponent {
+  protected readonly offline = inject(ConnectionService).offline;
   readonly point = input.required<MeetingPoint>();
   readonly toggleStatus = output<string>();
 }

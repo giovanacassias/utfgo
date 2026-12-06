@@ -6,6 +6,7 @@ import { catchError, map, of, startWith, Subject, switchMap } from 'rxjs';
 
 import { Ride, RideStatus } from '../../models/ride.model';
 import { RideService } from '../../services/ride.service';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 const LOAD_ERROR = 'Não foi possível carregar suas caronas. Tente novamente.';
 interface RidesListState {
@@ -59,7 +60,8 @@ const RIDE_STATUS_LABELS: Record<RideStatus, string> = {
           <button
             data-rides-retry
             type="button"
-            class="inline-flex min-h-11 items-center rounded-control border border-border px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary"
+            class="inline-flex min-h-11 items-center rounded-control border border-border px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
+            [disabled]="offline()"
             (click)="retry()"
           >
             Tentar novamente
@@ -136,6 +138,7 @@ const RIDE_STATUS_LABELS: Record<RideStatus, string> = {
   `,
 })
 export class RidesListPage {
+  protected readonly offline = inject(ConnectionService).offline;
   private readonly rideService = inject(RideService);
   private readonly reload = new Subject<void>();
   protected readonly rideCreated =

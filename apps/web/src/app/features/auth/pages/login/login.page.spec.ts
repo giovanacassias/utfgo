@@ -81,6 +81,31 @@ describe('Login page', () => {
     expect(page?.querySelector('app-password-strength-bar')).toBeNull();
   });
 
+  it('blocks login while offline and keeps the form ready after reconnecting', async () => {
+    const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      window.dispatchEvent(new Event('offline'));
+      fillEmail('ana@alunos.utfpr.edu.br');
+      const password = fillPassword('Senha123!');
+      await harness.fixture.whenStable();
+
+      const submit =
+        harness.routeNativeElement?.querySelector<HTMLButtonElement>('button[type="submit"]');
+      expect(submit?.disabled).toBe(true);
+      submitForm();
+      await harness.fixture.whenStable();
+      expect(login).not.toHaveBeenCalled();
+
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+      await harness.fixture.whenStable();
+      expect(submit?.disabled).toBe(false);
+      expect(password.value).toBe('Senha123!');
+    } finally {
+      online.mockRestore();
+    }
+  });
+
   it('provides an accessible back control and toggles password visibility', async () => {
     const page = harness.routeNativeElement;
     const back = page?.querySelector('a[aria-label="Voltar"]');

@@ -10,6 +10,7 @@ import {
   WalletTransaction,
 } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 interface StatementFilterOption {
   value: StatementFilter;
@@ -22,6 +23,7 @@ interface StatementFilterOption {
   templateUrl: './wallet-overview.page.html',
 })
 export class WalletOverviewPage implements OnInit {
+  protected readonly offline = inject(ConnectionService).offline;
   private readonly walletService = inject(WalletService);
   private readonly router = inject(Router);
 
@@ -63,10 +65,16 @@ export class WalletOverviewPage implements OnInit {
   }
 
   cancelOrder(orderId: string): void {
+    if (this.offline()) {
+      return;
+    }
     void this.walletService.cancelOrder(orderId);
   }
 
   resumeOrder(orderId: string): void {
+    if (this.offline()) {
+      return;
+    }
     this.walletService.selectActiveOrder(orderId);
     // TODO #2: /cofrinho/pagamento is created in task 6; resume always returns to method selection.
     void this.router.navigate(['/cofrinho/pagamento']);

@@ -6,6 +6,7 @@ import { debounceTime, distinctUntilChanged, map } from 'rxjs';
 import { PointCardComponent } from '../../components/point-card/point-card.component';
 import { PointSearchComponent } from '../../components/point-search/point-search.component';
 import { MeetingPointsService } from '../../services/meeting-points.service';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 @Component({
   selector: 'app-points-list',
@@ -71,6 +72,7 @@ import { MeetingPointsService } from '../../services/meeting-points.service';
   `,
 })
 export class PointsListPage implements OnInit {
+  protected readonly offline = inject(ConnectionService).offline;
   protected readonly meetingPoints = inject(MeetingPointsService);
   protected readonly pointCreated =
     inject(Router).currentNavigation()?.extras.info === 'meeting-point-created';
@@ -106,6 +108,9 @@ export class PointsListPage implements OnInit {
   }
 
   protected onToggleStatus(id: string): void {
+    if (this.offline()) {
+      return;
+    }
     void this.meetingPoints.toggleStatus(id);
   }
 }

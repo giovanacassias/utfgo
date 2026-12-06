@@ -4,6 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 
 import { formatBrlFromCents, formatTokensLabel, Order, Payment, PaymentMethod } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 type FailedAction = 'retry' | 'other' | 'cancel';
 
@@ -36,6 +37,7 @@ const FAILURE_TEXTS: Record<PaymentMethod, FailureTexts> = {
   templateUrl: './payment-failed.page.html',
 })
 export class PaymentFailedPage implements OnInit {
+  protected readonly offline = inject(ConnectionService).offline;
   private readonly walletService = inject(WalletService);
   private readonly router = inject(Router);
 
@@ -100,7 +102,7 @@ export class PaymentFailedPage implements OnInit {
   private async run(action: FailedAction): Promise<void> {
     const order = this.order();
     const payment = this.payment();
-    if (!order || !payment || this.busy()) {
+    if (this.offline() || !order || !payment || this.busy()) {
       return;
     }
 

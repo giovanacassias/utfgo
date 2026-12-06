@@ -2,6 +2,7 @@ import { Component, computed, inject, input, linkedSignal } from '@angular/core'
 import { RouterLink } from '@angular/router';
 
 import { MeetingPointDetails, MeetingPointsService } from '../../services/meeting-points.service';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 @Component({
   selector: 'app-point-details',
@@ -29,7 +30,7 @@ import { MeetingPointDetails, MeetingPointsService } from '../../services/meetin
         <button
           type="button"
           class="min-h-12 rounded-control border border-border px-3 text-small font-semibold text-text-primary hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:opacity-50"
-          [disabled]="meetingPoints.loading.toggle()"
+          [disabled]="offline() || meetingPoints.loading.toggle()"
           (click)="toggleStatus()"
         >
           {{ point.isActive ? 'Desativar ponto' : 'Reativar ponto' }}
@@ -46,6 +47,7 @@ import { MeetingPointDetails, MeetingPointsService } from '../../services/meetin
   `,
 })
 export class PointDetailsPage {
+  protected readonly offline = inject(ConnectionService).offline;
   readonly id = input.required<string>();
   readonly details = input.required<MeetingPointDetails>();
 
@@ -64,7 +66,7 @@ export class PointDetailsPage {
   });
 
   protected async toggleStatus(): Promise<void> {
-    if (this.meetingPoints.loading.toggle()) {
+    if (this.offline() || this.meetingPoints.loading.toggle()) {
       return;
     }
 

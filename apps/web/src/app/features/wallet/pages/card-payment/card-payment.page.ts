@@ -17,6 +17,7 @@ import {
   tokensToAmountCents,
 } from '../../models/wallet.model';
 import { WalletService } from '../../services/wallet.service';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 type CardField = 'holder' | 'number' | 'expiry' | 'cvv';
 type CardAction = 'create' | 'approve' | 'refuse' | 'cancel';
@@ -111,6 +112,7 @@ const cvvValidator: ValidatorFn = (control): ValidationErrors | null => {
   templateUrl: './card-payment.page.html',
 })
 export class CardPaymentPage implements OnInit {
+  protected readonly offline = inject(ConnectionService).offline;
   private readonly walletService = inject(WalletService);
   private readonly router = inject(Router);
 
@@ -231,12 +233,22 @@ export class CardPaymentPage implements OnInit {
 
   readonly canPay = computed<boolean>(() => {
     this.formEvents();
-    return this.form.valid && this.hasPendingPayment() && !this.busy() && !this.isAccountBlocked();
+    return (
+      !this.offline() && this.form.valid && this.hasPendingPayment() && !this.busy() && !this.isAccountBlocked()
+    );
   });
 
-  readonly canRefuse = computed<boolean>(() => this.hasPendingPayment() && !this.busy());
+  readonly canRefuse = computed<boolean>(
+    () => !this.offline() && this.hasPendingPayment() && !this.busy(),
+  );
 
-  readonly canCancel = computed<boolean>(() => this.order()?.status === 'PENDING' && !this.busy());
+  readonly canCancel = computed<boolean>(
+    () => !this.offline() && this.order()?.status === 'PENDING' && !this.busy(),
+  );
+
+  protected readonly paymentSetupPending = computed(
+    () => this.lastAction() === 'create' && !this.hasPendingPayment() && !this.busy(),
+  );
 
   ngOnInit(): void {
     this.walletService.clearError();
@@ -255,6 +267,7 @@ export class CardPaymentPage implements OnInit {
     this.ready.set(true);
     // A PENDING card payment of this Order is reused; otherwise the Payment (and Order) are created.
     if (!(order && this.hasPendingPayment())) {
+      this.lastAction.set('create');
       void this.run('create');
     }
   }
@@ -296,7 +309,7 @@ export class CardPaymentPage implements OnInit {
   }
 
   private async run(action: CardAction): Promise<void> {
-    if (this.busy() || !this.canRun(action)) {
+    if (this.offline() || this.busy() || !this.canRun(action)) {
       return;
     }
 

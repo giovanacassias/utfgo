@@ -15,6 +15,7 @@ import { RideDirection } from '../../models/ride.model';
 import { RideDriverEligibilityIssue } from '../../models/ride-eligibility';
 import { RideService } from '../../services/ride.service';
 import { totalSeatsValidators } from '../../total-seats-validators';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 const ELIGIBILITY_MESSAGES: Record<RideDriverEligibilityIssue, string> = {
   ACCOUNT_NOT_ACTIVE: 'Sua conta não está ativa. Entre em contato com o suporte.',
@@ -53,7 +54,8 @@ const VALIDATION_MESSAGES: Record<RideValidationIssue, string> = {
           <button
             data-eligibility-retry
             type="button"
-            class="min-h-11 rounded-control border border-border px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary"
+            class="min-h-11 rounded-control border border-border px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
+            [disabled]="offline()"
             (click)="retryEligibility()"
           >
             Tentar novamente
@@ -162,7 +164,8 @@ const VALIDATION_MESSAGES: Record<RideValidationIssue, string> = {
               <button
                 data-points-retry
                 type="button"
-                class="min-h-11 rounded-control border border-border px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary"
+                class="min-h-11 rounded-control border border-border px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
+                [disabled]="offline()"
                 (click)="retryPoints()"
               >
                 Tentar novamente
@@ -187,8 +190,8 @@ const VALIDATION_MESSAGES: Record<RideValidationIssue, string> = {
           <div class="flex flex-wrap items-center gap-4">
             <button
               type="submit"
-              [disabled]="saving()"
-              class="min-h-12 rounded-control bg-primary px-4 text-small font-semibold text-on-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary"
+              [disabled]="offline() || saving()"
+              class="min-h-12 rounded-control bg-primary px-4 text-small font-semibold text-on-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
             >
               {{ saving() ? 'Publicando…' : 'Publicar carona' }}
             </button>
@@ -205,6 +208,7 @@ const VALIDATION_MESSAGES: Record<RideValidationIssue, string> = {
   `,
 })
 export class RideCreatePage implements OnInit {
+  protected readonly offline = inject(ConnectionService).offline;
   private readonly formBuilder = inject(FormBuilder);
   private readonly rideService = inject(RideService);
   private readonly router = inject(Router);
@@ -316,7 +320,7 @@ export class RideCreatePage implements OnInit {
   }
 
   protected save(): void {
-    if (this.saving()) {
+    if (this.offline() || this.saving()) {
       return;
     }
 

@@ -25,6 +25,7 @@ import {
   RideService,
 } from '../../services/ride.service';
 import { totalSeatsValidators } from '../../total-seats-validators';
+import { ConnectionService } from '../../../../core/connectivity/connection.service';
 
 const RIDE_STATUS_LABELS: Record<RideStatus, string> = {
   SCHEDULED: 'Agendada',
@@ -66,7 +67,8 @@ type CancellationFeedback =
           <button
             data-ride-retry
             type="button"
-            class="min-h-11 rounded-control border border-border px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary"
+            class="min-h-11 rounded-control border border-border px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
+            [disabled]="offline()"
             (click)="retry()"
           >
             Tentar novamente
@@ -101,7 +103,7 @@ type CancellationFeedback =
           @if (editingSeats() || isSeatEditWindowOpen(editableRide.departureTime)) {
             <button
               type="button"
-              class="min-h-11 rounded-control border border-border px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary"
+              class="min-h-11 rounded-control border border-border px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
               [attr.aria-expanded]="editingSeats()"
               [disabled]="seatControlsDisabled()"
               aria-controls="ride-seat-editor"
@@ -139,7 +141,7 @@ type CancellationFeedback =
                   <button
                     type="submit"
                     [disabled]="seatControlsDisabled()"
-                    class="min-h-12 justify-self-start rounded-control bg-primary px-4 text-small font-semibold text-on-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary"
+                    class="min-h-12 justify-self-start rounded-control bg-primary px-4 text-small font-semibold text-on-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
                   >
                     {{ seatSaveState.status === 'saving' ? 'Salvando…' : 'Salvar vagas' }}
                   </button>
@@ -175,7 +177,7 @@ type CancellationFeedback =
               type="button"
               aria-controls="ride-cancellation"
               [attr.aria-expanded]="cancellationOpen()"
-              [disabled]="cancellationPending() || seatSaveState.status === 'saving'"
+              [disabled]="offline() || cancellationPending() || seatSaveState.status === 'saving'"
               class="min-h-11 rounded-control border border-danger px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:border-border disabled:bg-control-disabled disabled:text-text-secondary"
               (click)="toggleCancellation()"
             >
@@ -236,6 +238,7 @@ type CancellationFeedback =
   `,
 })
 export class RideDetailsPage {
+  protected readonly offline = inject(ConnectionService).offline;
   readonly id = input.required<string>();
   readonly details = input.required<RideDetails>();
 
@@ -306,6 +309,7 @@ export class RideDetailsPage {
   protected readonly canConfirmCancellation = computed(() => {
     const feedback = this.cancellationFeedback();
     return (
+      !this.offline() &&
       this.cancellationOpen() &&
       !this.cancellationPending() &&
       this.seatSave().status !== 'saving' &&
@@ -313,7 +317,7 @@ export class RideDetailsPage {
     );
   });
   protected readonly seatControlsDisabled = computed(
-    () => this.seatSave().status === 'saving' || this.cancellationPending(),
+    () => this.offline() || this.seatSave().status === 'saving' || this.cancellationPending(),
   );
   protected readonly minTotalSeats = MIN_TOTAL_SEATS;
   protected readonly maxTotalSeats = MAX_TOTAL_SEATS;

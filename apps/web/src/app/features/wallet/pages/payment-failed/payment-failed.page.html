@@ -58,7 +58,7 @@
         <button
           type="button"
           data-retry
-          [disabled]="busy()"
+          [disabled]="offline() || busy()"
           class="min-h-11 rounded-control border border-danger px-4 text-small font-semibold text-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:text-text-secondary"
           (click)="retry()"
         >
@@ -95,7 +95,7 @@
           <button
             type="button"
             data-try-again="desktop"
-            [disabled]="busy()"
+            [disabled]="offline() || busy()"
             class="min-h-12 w-full rounded-control bg-primary px-4 text-small font-semibold text-on-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
             (click)="tryAgain()"
           >
@@ -104,7 +104,7 @@
           <button
             type="button"
             data-other-method="desktop"
-            [disabled]="busy()"
+            [disabled]="offline() || busy()"
             class="min-h-12 w-full rounded-control border border-border bg-background px-4 text-small font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:text-text-secondary"
             (click)="chooseOtherMethod()"
           >
@@ -159,7 +159,7 @@
         <button
           type="button"
           data-try-again="mobile"
-          [disabled]="busy()"
+          [disabled]="offline() || busy()"
           class="min-h-12 w-full rounded-control bg-primary px-4 text-small font-semibold text-on-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
           (click)="tryAgain()"
         >
@@ -168,7 +168,7 @@
         <button
           type="button"
           data-other-method="mobile"
-          [disabled]="busy()"
+          [disabled]="offline() || busy()"
           class="min-h-12 w-full rounded-control bg-secondary px-4 text-small font-semibold text-on-tertiary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:bg-control-disabled disabled:text-text-secondary"
           (click)="chooseOtherMethod()"
         >
@@ -179,7 +179,7 @@
       <button
         type="button"
         data-cancel
-        [disabled]="busy()"
+        [disabled]="offline() || busy()"
         class="min-h-11 w-full rounded-control border border-danger px-4 text-small font-semibold text-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary disabled:border-border disabled:text-text-secondary lg:col-span-2"
         (click)="cancel()"
       >
