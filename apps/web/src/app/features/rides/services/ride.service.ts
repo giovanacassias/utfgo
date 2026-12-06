@@ -9,6 +9,7 @@ import {
   of,
   shareReplay,
   switchMap,
+  tap,
   throwError,
 } from 'rxjs';
 
@@ -35,6 +36,7 @@ export interface RideDetails {
   ride: Ride | null;
   error: string | null;
   seatUpdate?: PendingSeatUpdate;
+  pendingCancellation?: Observable<RideCancellationResult>;
 }
 
 interface SupabaseRideSeatsRow {
@@ -45,6 +47,17 @@ interface SupabaseRideSeatsRow {
 export type RideSeatUpdateResult =
   | { seats: Pick<Ride, 'totalSeats' | 'availableSeats'>; error: null }
   | { seats: null; error: string };
+
+interface RideCancellation {
+  status: 'CANCELLED';
+  penaltyPointsAdded: number;
+  refundedBookings: number;
+  alreadyCancelled: boolean;
+}
+
+export type RideCancellationResult =
+  | { cancellation: RideCancellation; error: null }
+  | { cancellation: null; error: string; retryable: boolean };
 
 interface PendingSeatUpdate {
   userId: string;
@@ -68,6 +81,12 @@ const RETURN_REPRESENTATION_HEADERS = new HttpHeaders({ Prefer: 'return=represen
 const LOAD_RIDE_ERROR = 'Não foi possível carregar os detalhes da carona.';
 const UPDATE_RIDE_SEATS_ERROR = 'Não foi possível confirmar o salvamento das vagas.';
 const UPDATE_RIDE_SEATS_SESSION_ERROR = 'Entre novamente para editar as vagas.';
+const CANCEL_RIDE_SESSION_ERROR = 'Entre novamente para cancelar a carona.';
+const UNCONFIRMED_RIDE_CANCELLATION: RideCancellationResult = {
+  cancellation: null,
+  error: 'Não foi possível confirmar o cancelamento da carona. Tente novamente.',
+  retryable: true,
+};
 
 /** Accesses rides in Supabase under the authenticated session and RLS policies. */
 @Injectable({ providedIn: 'root' })
@@ -79,6 +98,9 @@ export class RideService {
   private readonly bookingCountsUrl = `${this.restUrl}/rpc/get_confirmed_booking_counts`;
 
   private readonly pendingSeatUpdates = signal(new Map<string, PendingSeatUpdate>());
+  private readonly pendingCancellations = signal(
+    new Map<string, Observable<RideCancellationResult>>(),
+  );
 
   isSeatUpdatePending(rideId: string): boolean {
     return this.pendingSeatUpdate(rideId) !== undefined;
@@ -150,7 +172,7 @@ export class RideService {
         return of({ seats: null, error: UPDATE_RIDE_SEATS_SESSION_ERROR });
       }
 
-      const key = this.seatUpdateKey(userId, rideId);
+      const key = this.rideMutationKey(userId, rideId);
       const pending = this.pendingSeatUpdates().get(key);
       if (pending) {
         return pending.result;
@@ -193,6 +215,52 @@ export class RideService {
     });
   }
 
+  cancelRide(rideId: string): Observable<RideCancellationResult> {
+    return defer(() => {
+      const userId = this.authService.session()?.user.id;
+      if (!userId) {
+        return of({ cancellation: null, error: CANCEL_RIDE_SESSION_ERROR, retryable: false });
+      }
+
+      const key = this.rideMutationKey(userId, rideId);
+      const pending = this.pendingCancellations().get(key);
+      if (pending) {
+        return pending;
+      }
+
+      const cancellation = this.http
+        .post<unknown>(`${this.restUrl}/rpc/cancel_ride`, { p_ride_id: rideId })
+        .pipe(
+          map((body) => this.readCancellationResult(body)),
+          catchError((error: unknown) => {
+            const message = this.cancelRideRejectionMessage(error);
+            const result: RideCancellationResult = message
+              ? { cancellation: null, error: message, retryable: false }
+              : UNCONFIRMED_RIDE_CANCELLATION;
+            return of(result);
+          }),
+          tap(() =>
+            this.pendingCancellations.update((cancellations) => {
+              const remaining = new Map(cancellations);
+              remaining.delete(key);
+              return remaining;
+            }),
+          ),
+          // Keep the started POST and its result available across details page instances.
+          shareReplay({ bufferSize: 1, refCount: false }),
+        );
+
+      this.pendingCancellations.update((cancellations) =>
+        new Map(cancellations).set(key, cancellation),
+      );
+      return cancellation;
+    });
+  }
+
+  isCancellationPending(rideId: string): boolean {
+    return this.pendingCancellation(rideId) !== undefined;
+  }
+
   getMyRides(): Observable<Ride[]> {
     const driverId = this.authService.session()?.user.id;
     if (!driverId) {
@@ -228,8 +296,9 @@ export class RideService {
     return defer(() => {
       // Keep the in-flight result with this read through route activation.
       const seatUpdate = this.pendingSeatUpdate(id);
+      const pendingCancellation = this.pendingCancellation(id);
       return this.getRideById(id).pipe(
-        map((ride) => ({ ride, error: null, seatUpdate })),
+        map((ride) => ({ ride, error: null, seatUpdate, pendingCancellation })),
         catchError((error: unknown) =>
           of({
             ride: null,
@@ -261,7 +330,10 @@ export class RideService {
               throw new HttpErrorResponse({ status: 403, statusText: 'Forbidden' });
             }
             if (!Number.isInteger(confirmedCount) || confirmedCount < 0) {
-              throw new HttpErrorResponse({ status: 502, statusText: 'Invalid Aggregate Response' });
+              throw new HttpErrorResponse({
+                status: 502,
+                statusText: 'Invalid Aggregate Response',
+              });
             }
             return this.fromSupabase(row, confirmedCount);
           });
@@ -282,14 +354,86 @@ export class RideService {
     };
   }
 
+  private pendingCancellation(rideId: string): Observable<RideCancellationResult> | undefined {
+    const userId = this.authService.session()?.user.id;
+    return userId === undefined
+      ? undefined
+      : this.pendingCancellations().get(this.rideMutationKey(userId, rideId));
+  }
+
+  private readCancellationResult(body: unknown): RideCancellationResult {
+    const row: unknown = Array.isArray(body) && body.length === 1 ? body[0] : null;
+    if (
+      typeof row !== 'object' ||
+      row === null ||
+      !('status' in row) ||
+      row.status !== 'CANCELLED' ||
+      !('penalty_points_added' in row) ||
+      typeof row.penalty_points_added !== 'number' ||
+      !Number.isSafeInteger(row.penalty_points_added) ||
+      row.penalty_points_added < 0 ||
+      !('refunded_bookings' in row) ||
+      typeof row.refunded_bookings !== 'number' ||
+      !Number.isSafeInteger(row.refunded_bookings) ||
+      row.refunded_bookings < 0 ||
+      !('already_cancelled' in row) ||
+      typeof row.already_cancelled !== 'boolean'
+    ) {
+      return UNCONFIRMED_RIDE_CANCELLATION;
+    }
+
+    return {
+      cancellation: {
+        status: row.status,
+        penaltyPointsAdded: row.penalty_points_added,
+        refundedBookings: row.refunded_bookings,
+        alreadyCancelled: row.already_cancelled,
+      },
+      error: null,
+    };
+  }
+
+  private cancelRideRejectionMessage(error: unknown): string | undefined {
+    if (!(error instanceof HttpErrorResponse)) {
+      return undefined;
+    }
+    if (error.status === 401) {
+      return CANCEL_RIDE_SESSION_ERROR;
+    }
+
+    const payload: unknown = error.error;
+    if (
+      typeof payload !== 'object' ||
+      payload === null ||
+      !('code' in payload) ||
+      !('message' in payload)
+    ) {
+      return undefined;
+    }
+
+    if (payload.code === '42501' && payload.message === 'ride_cancel_requires_owner') {
+      return 'Só o condutor desta carona pode cancelá-la.';
+    }
+    if (payload.code === 'PT409') {
+      switch (payload.message) {
+        case 'ride_cancel_window_closed':
+          return 'O prazo para cancelar a carona terminou.';
+        case 'ride_cancel_requires_scheduled':
+          return 'Só é possível cancelar caronas agendadas.';
+      }
+    }
+
+    return undefined;
+  }
+
   private pendingSeatUpdate(rideId: string): PendingSeatUpdate | undefined {
     const userId = this.authService.session()?.user.id;
     return userId === undefined
       ? undefined
-      : this.pendingSeatUpdates().get(this.seatUpdateKey(userId, rideId));
+      : this.pendingSeatUpdates().get(this.rideMutationKey(userId, rideId));
   }
 
-  private seatUpdateKey(userId: string, rideId: string): string {
+  private rideMutationKey(userId: string, rideId: string): string {
     return `${userId}/${rideId}`;
   }
 
