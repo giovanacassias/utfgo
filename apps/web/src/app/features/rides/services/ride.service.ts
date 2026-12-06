@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { catchError, map, Observable, of, switchMap, throwError } from 'rxjs';
+import { catchError, defer, map, Observable, of, switchMap, throwError } from 'rxjs';
 
 import { AuthService } from '../../../core/auth/auth.service';
 import { SUPABASE_REST_URL } from '../../../core/supabase-rest-url.token';
@@ -26,6 +26,15 @@ export interface RideDetails {
   error: string | null;
 }
 
+interface SupabaseRideSeatsRow {
+  total_seats: number;
+  available_seats: number;
+}
+
+export type RideSeatUpdateResult =
+  | { seats: Pick<Ride, 'totalSeats' | 'availableSeats'>; error: null }
+  | { seats: null; error: string };
+
 interface SupabaseRideBookingCount {
   ride_id: string;
   confirmed_count: number;
@@ -40,8 +49,10 @@ interface SupabaseDriverProfileRow {
 const RIDE_COLUMNS = 'id,driver_id,meeting_point_id,direction,departure_time,total_seats,status';
 const RETURN_REPRESENTATION_HEADERS = new HttpHeaders({ Prefer: 'return=representation' });
 const LOAD_RIDE_ERROR = 'Não foi possível carregar os detalhes da carona.';
+const UPDATE_RIDE_SEATS_ERROR = 'Não foi possível confirmar o salvamento das vagas.';
+const UPDATE_RIDE_SEATS_SESSION_ERROR = 'Entre novamente para editar as vagas.';
 
-/** Reads rides from Supabase; the authenticated session and RLS determine accessible rows. */
+/** Accesses rides in Supabase under the authenticated session and RLS policies. */
 @Injectable({ providedIn: 'root' })
 export class RideService {
   private readonly http = inject(HttpClient);
@@ -107,6 +118,35 @@ export class RideService {
           return this.fromSupabase(row, 0);
         }),
       );
+  }
+
+  updateTotalSeats(rideId: string, totalSeats: number): Observable<RideSeatUpdateResult> {
+    return defer(() => {
+      if (!this.authService.session()) {
+        return of({ seats: null, error: UPDATE_RIDE_SEATS_SESSION_ERROR });
+      }
+
+      return this.http
+        .post<SupabaseRideSeatsRow[]>(`${this.restUrl}/rpc/update_ride_total_seats`, {
+          p_ride_id: rideId,
+          p_total_seats: totalSeats,
+        })
+        .pipe(
+          map((rows): RideSeatUpdateResult => {
+            const row = rows?.[0];
+            if (!row) {
+              return { seats: null, error: UPDATE_RIDE_SEATS_ERROR };
+            }
+            return {
+              seats: { totalSeats: row.total_seats, availableSeats: row.available_seats },
+              error: null,
+            };
+          }),
+          catchError((error: unknown) =>
+            of({ seats: null, error: this.updateRideSeatsErrorMessage(error) }),
+          ),
+        );
+    });
   }
 
   getMyRides(): Observable<Ride[]> {
@@ -192,6 +232,39 @@ export class RideService {
       availableSeats: row.total_seats - confirmedCount,
       status: row.status,
     };
+  }
+
+  private updateRideSeatsErrorMessage(error: unknown): string {
+    if (!(error instanceof HttpErrorResponse)) {
+      return UPDATE_RIDE_SEATS_ERROR;
+    }
+    if (error.status === 0) {
+      return `${UPDATE_RIDE_SEATS_ERROR} Tente novamente.`;
+    }
+    if (error.status === 401) {
+      return UPDATE_RIDE_SEATS_SESSION_ERROR;
+    }
+
+    const payload: unknown = error.error;
+    const message =
+      typeof payload === 'object' && payload !== null && 'message' in payload
+        ? payload.message
+        : null;
+
+    switch (message) {
+      case 'ride_seat_edit_window_closed':
+        return 'O prazo para editar as vagas terminou.';
+      case 'ride_seat_edit_below_confirmed_count':
+        return 'O novo total de vagas deve cobrir as reservas confirmadas.';
+      case 'ride_seat_edit_requires_scheduled':
+        return 'Só é possível editar as vagas de caronas agendadas.';
+      case 'ride_seat_edit_requires_owner':
+        return 'Só o condutor desta carona pode editar as vagas.';
+      case 'ride_seat_edit_invalid_total':
+        return 'Informe um número inteiro de 1 a 4.';
+      default:
+        return UPDATE_RIDE_SEATS_ERROR;
+    }
   }
 
   private unauthorizedError(): HttpErrorResponse {

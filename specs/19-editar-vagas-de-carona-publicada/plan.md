@@ -26,7 +26,7 @@ Executar uma tarefa por vez pelo `/utf-task`. Em cada tarefa de implementação,
   - **Teste primeiro:** em duas sessões de banco, disputar a última vaga entre uma redução e uma confirmação. Exercitar as duas ordens de execução. Se a confirmação gravar primeiro e a redução ficar abaixo do mínimo, a redução falha. Se a redução gravar primeiro, a confirmação só prossegue se ainda houver vaga.
   - **Implementação:** serializar as operações pela mesma carona, reler a capacidade e a contagem depois de obter o bloqueio e aplicar a proteção ao caminho de confirmação existente. Conferir os caminhos de gravação permitidos pelo banco com os papéis reais da aplicação.
 
-- [ ] **4. Integrar a edição ao `RideService`.**
+- [x] **4. Integrar a edição ao `RideService`.**
   - **Teste primeiro:** com `HttpTestingController`, verificar que a chamada autenticada envia ID e novo total, que dados retornados atualizam o total e as vagas livres e que ausência de sessão impede o envio. Cobrir respostas de prazo expirado, conflito de capacidade e falha de rede.
   - **Implementação:** usar o interceptor, o endereço PostgREST e o mapeamento de erros existentes. Disponibilizar à página o resultado confirmado pelo servidor e erros que ela possa apresentar ao condutor.
 

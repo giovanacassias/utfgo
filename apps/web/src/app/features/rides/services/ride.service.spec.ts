@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { authInterceptor } from '../../../core/auth/auth.interceptor';
@@ -53,8 +54,9 @@ const ride = {
 
 const rideColumns = RIDE_COLUMNS;
 const rideCountsUrl = `${REST_URL}/rpc/get_confirmed_booking_counts`;
+const updateTotalSeatsUrl = `${REST_URL}/rpc/update_ride_total_seats`;
 
-describe('RideService Supabase reads', () => {
+describe('RideService Supabase requests', () => {
   const driverProfileUrl =
     `${REST_URL}/driver_profiles?user_id=eq.${DRIVER_ID}` +
     '&select=status,cnh_number,crlv_number&limit=1';
@@ -304,5 +306,63 @@ describe('RideService Supabase reads', () => {
     expect(error).toBeInstanceOf(HttpErrorResponse);
     expect((error as HttpErrorResponse).status).toBe(401);
     httpMock.expectNone(`${REST_URL}/rides`);
+  });
+
+  describe('updating total seats', () => {
+    it('sends the ride ID and numeric total with auth and returns the confirmed counts', async () => {
+      const result = firstValueFrom(service.updateTotalSeats(RIDE_ID, 4));
+
+      const request = httpMock.expectOne({ method: 'POST', url: updateTotalSeatsUrl });
+      expect(request.request.headers.get('Authorization')).toBe('Bearer driver-access-token');
+      expect(request.request.headers.has('apikey')).toBe(true);
+      expect(request.request.body).toEqual({ p_ride_id: RIDE_ID, p_total_seats: 4 });
+      request.flush([{ total_seats: 3, available_seats: 2 }]);
+
+      await expect(result).resolves.toEqual({
+        seats: { totalSeats: 3, availableSeats: 2 },
+        error: null,
+      });
+    });
+
+    it('does not send an update without an authenticated session', async () => {
+      authSession.set(null);
+
+      const result = firstValueFrom(service.updateTotalSeats(RIDE_ID, 4));
+
+      httpMock.expectNone(updateTotalSeatsUrl);
+      await expect(result).resolves.toEqual({
+        seats: null,
+        error: 'Entre novamente para editar as vagas.',
+      });
+    });
+
+    it.each([
+      ['ride_seat_edit_window_closed', 'O prazo para editar as vagas terminou.'],
+      [
+        'ride_seat_edit_below_confirmed_count',
+        'O novo total de vagas deve cobrir as reservas confirmadas.',
+      ],
+    ])('maps PostgREST conflict %s to a message for the driver', async (message, error) => {
+      const result = firstValueFrom(service.updateTotalSeats(RIDE_ID, 1));
+
+      httpMock
+        .expectOne({ method: 'POST', url: updateTotalSeatsUrl })
+        .flush({ code: 'PT409', message }, { status: 409, statusText: 'Conflict' });
+
+      await expect(result).resolves.toEqual({ seats: null, error });
+    });
+
+    it('reports that the update could not be confirmed after a network failure', async () => {
+      const result = firstValueFrom(service.updateTotalSeats(RIDE_ID, 4));
+
+      httpMock
+        .expectOne({ method: 'POST', url: updateTotalSeatsUrl })
+        .error(new ProgressEvent('error'));
+
+      await expect(result).resolves.toEqual({
+        seats: null,
+        error: 'Não foi possível confirmar o salvamento das vagas. Tente novamente.',
+      });
+    });
   });
 });
