@@ -1,6 +1,6 @@
 ---
 issue: 20
-status: rascunho
+status: aprovada
 ---
 
 # Spec — US13 — Cancelamento de Carona pelo Condutor
@@ -36,8 +36,8 @@ O condutor pode cancelar uma carona que publicou quando souber que não poderá 
 | 8 | A gravação falha. | A interface informa que não confirmou o cancelamento e permite tentar novamente. Um novo envio faz outra verificação no servidor. |
 | 9 | O cancelamento é confirmado pelo servidor. | Os detalhes mostram a carona cancelada e a listagem a organiza no histórico. |
 
-## Decisões para revisão antes da publicação
+## Decisões aprovadas
 
 O PRD distingue mais e menos de uma hora e não define o instante exato. Esta implementação trata exatamente 60 minutos como isento, em linha com o critério explícito de penalidade apenas abaixo de uma hora. A devolução de fichas atende aos passageiros em ambas as janelas. A janela de cancelamento termina na saída para preservar o fluxo de expiração por falta de início da RN22.
 
-A execução local e a triagem foram autorizadas nesta conversa. O status do frontmatter fica disponível para o registro de aprovação humana antes da publicação.
+O usuário aprovou as decisões sobre a penalidade aos 60 minutos e a devolução nas duas janelas antes da publicação da branch.
