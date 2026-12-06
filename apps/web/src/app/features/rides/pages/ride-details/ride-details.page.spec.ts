@@ -21,6 +21,7 @@ const rideUrl = (id: string) =>
   `${REST_URL}/rides?id=eq.${encodeURIComponent(id)}&select=${RIDE_COLUMNS}&limit=1`;
 const countsUrl = `${REST_URL}/rpc/get_confirmed_booking_counts`;
 const updateSeatsUrl = `${REST_URL}/rpc/update_ride_total_seats`;
+const cancelRideUrl = `${REST_URL}/rpc/cancel_ride`;
 const DEPARTURE_TIME_WITH_OFFSET = '2026-12-10T09:30:00-03:00';
 
 const session: AuthSession = {
@@ -494,6 +495,350 @@ describe('RideDetailsPage route', () => {
     await harness.fixture.whenStable();
     expect(detailsView().querySelector('[role="alert"]')).toBeNull();
     expect((await openSeatForm()).valueAsNumber).toBe(3);
+  });
+
+  function cancellationButton(): HTMLButtonElement | null {
+    return detailsView().querySelector('[data-cancel-ride]');
+  }
+
+  function confirmationButton(): HTMLButtonElement | null {
+    return detailsView().querySelector('[data-confirm-cancellation]');
+  }
+
+  async function openCancellation() {
+    const action = cancellationButton();
+    expect(action?.disabled).toBe(false);
+    action!.click();
+    await harness.fixture.whenStable();
+    expect(action?.getAttribute('aria-expanded')).toBe('true');
+    expect(confirmationButton()).not.toBeNull();
+  }
+
+  function submitCancellation() {
+    confirmationButton()!.click();
+    const request = http.expectOne({ method: 'POST', url: cancelRideUrl });
+    expect(request.request.headers.get('Authorization')).toBe('Bearer driver-access-token');
+    expect(request.request.body).toEqual({ p_ride_id: RIDE_ID });
+    return request;
+  }
+
+  function cancellationResponse(points: number, refunds: number, alreadyCancelled = false) {
+    return [
+      {
+        status: 'CANCELLED',
+        penalty_points_added: points,
+        refunded_bookings: refunds,
+        already_cancelled: alreadyCancelled,
+      },
+    ];
+  }
+
+  it('explains the two penalty windows and refunds before asking the owner to confirm', async () => {
+    setMinutesUntilDeparture(60);
+    await showRideWithSeats();
+
+    await openCancellation();
+    expect(detailsView().textContent).toContain('60 minutos ou mais de antecedência');
+    expect(detailsView().textContent).toContain('menos de 60 minutos, antes da saída');
+    expect(detailsView().textContent).toContain('2 pontos');
+    expect(detailsView().textContent).toContain('reservas pendentes ou confirmadas');
+    detailsView().querySelector<HTMLButtonElement>('[data-dismiss-cancellation]')!.click();
+    await harness.fixture.whenStable();
+
+    http.expectNone(cancelRideUrl);
+    expect(confirmationButton()).toBeNull();
+    expect(cancellationButton()?.getAttribute('aria-expanded')).toBe('false');
+    expect(detailsView().textContent).toContain('Agendada');
+  });
+
+  it.each([0, -1])('offers no cancellation with %i minutes until departure', async (minutes) => {
+    setMinutesUntilDeparture(minutes);
+    await showRideWithSeats();
+
+    expect(cancellationButton()).toBeNull();
+  });
+
+  it('offers cancellation at 59 minutes only to the authenticated owner', async () => {
+    setMinutesUntilDeparture(59);
+    activeSession.set({ ...session, user: { ...session.user, id: 'another-driver' } });
+    await showRideWithSeats();
+    expect(cancellationButton()).toBeNull();
+
+    activeSession.set(session);
+    await harness.fixture.whenStable();
+    await openCancellation();
+    activeSession.set(null);
+    await harness.fixture.whenStable();
+
+    expect(cancellationButton()).toBeNull();
+    expect(confirmationButton()).toBeNull();
+    http.expectNone(cancelRideUrl);
+  });
+
+  it.each(['IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'EXPIRED'])(
+    'offers no cancellation for a ride with status %s',
+    async (status) => {
+      setMinutesUntilDeparture(61);
+      await showRideWithSeats({ ...rideRow, status });
+
+      expect(cancellationButton()).toBeNull();
+    },
+  );
+
+  it('blocks a duplicate confirmation and shows the server outcome only after the POST succeeds', async () => {
+    setMinutesUntilDeparture(60);
+    await showRideWithSeats();
+    await openCancellation();
+
+    const button = confirmationButton()!;
+    const request = submitCancellation();
+    button.click();
+    http.expectNone(cancelRideUrl);
+    await vi.waitFor(() => expect(button.disabled).toBe(true));
+    expect(detailsView().textContent).toContain('Agendada');
+    expect(detailsView().textContent).not.toContain('Carona cancelada.');
+
+    request.flush(cancellationResponse(0, 2));
+    await harness.fixture.whenStable();
+
+    expect(detailsView().textContent).toContain('Cancelada');
+    expect(detailsView().querySelector('[role="status"]')?.textContent).toContain('Carona cancelada.');
+    expect(detailsView().textContent).toContain('Fichas devolvidas em 2 reservas.');
+    expect(detailsView().textContent).toContain('Nenhum ponto de penalidade foi adicionado.');
+    expect(detailsView().textContent).not.toContain('vagas disponíveis');
+    expect(cancellationButton()).toBeNull();
+    expect(confirmationButton()).toBeNull();
+
+    const listNavigation = harness.navigateByUrl('/caronas');
+    const list = await vi.waitFor(() =>
+      http.expectOne(`${REST_URL}/rides?driver_id=eq.${DRIVER_ID}&select=${RIDE_COLUMNS}`),
+    );
+    const scheduledId = 'e4303a10-55fa-4ae3-9592-8b2ad5e30102';
+    list.flush([
+      { ...rideRow, status: 'CANCELLED' },
+      { ...rideRow, id: scheduledId, departure_time: '2026-12-12T12:30:00.000Z' },
+    ]);
+    http.expectOne(countsUrl).flush([
+      { ride_id: RIDE_ID, confirmed_count: 0 },
+      { ride_id: scheduledId, confirmed_count: 0 },
+    ]);
+    await listNavigation;
+    await harness.fixture.whenStable();
+
+    const listView = harness.routeNativeElement!;
+    const history = listView.querySelector('[aria-labelledby="ride-history-title"]');
+    const upcoming = listView.querySelector('[aria-labelledby="upcoming-rides-title"]');
+    expect(history?.querySelector(`[data-ride-id="${RIDE_ID}"]`)?.textContent).toContain(
+      'Cancelada',
+    );
+    expect(upcoming?.querySelector(`[data-ride-id="${RIDE_ID}"]`)).toBeNull();
+    expect(upcoming?.querySelector(`[data-ride-id="${scheduledId}"]`)).not.toBeNull();
+  });
+it.each(['before', 'after'])(
+    'moves the ride to history when the list read finishes %s cancellation',
+    async (readOrder) => {
+      setMinutesUntilDeparture(60);
+      await showRideWithSeats();
+      await openCancellation();
+      const cancel = submitCancellation();
+
+      const navigation = harness.navigateByUrl('/caronas');
+      const list = await vi.waitFor(() =>
+        http.expectOne(`${REST_URL}/rides?driver_id=eq.${DRIVER_ID}&select=${RIDE_COLUMNS}`),
+      );
+      list.flush([rideRow]);
+      const counts = http.expectOne(countsUrl);
+      const rideInSection = (title: string) =>
+        harness.routeNativeElement!.querySelector(
+          `[aria-labelledby="${title}"] [data-ride-id="${RIDE_ID}"]`,
+        );
+
+      if (readOrder === 'before') {
+        counts.flush([{ ride_id: RIDE_ID, confirmed_count: 2 }]);
+        await navigation;
+        await harness.fixture.whenStable();
+        expect(rideInSection('upcoming-rides-title')?.textContent).toContain('Agendada');
+      }
+
+      expect(cancel.cancelled).toBe(false);
+      cancel.flush(cancellationResponse(0, 2));
+      if (readOrder === 'after') {
+        counts.flush([{ ride_id: RIDE_ID, confirmed_count: 2 }]);
+        await navigation;
+      }
+      await harness.fixture.whenStable();
+
+      expect(rideInSection('ride-history-title')?.textContent ?? '').toContain('Cancelada');
+      expect(rideInSection('upcoming-rides-title')).toBeNull();
+    },
+  );
+
+  it('does not apply a previous account cancellation to the current account list', async () => {
+    setMinutesUntilDeparture(60);
+    await showRideWithSeats();
+    await openCancellation();
+    const cancel = submitCancellation();
+    const otherDriver = { ...session.user, id: 'another-driver' };
+    activeSession.set({ token: 'another-token', user: otherDriver });
+
+    const navigation = harness.navigateByUrl('/caronas');
+    const list = await vi.waitFor(() =>
+      http.expectOne(`${REST_URL}/rides?driver_id=eq.${otherDriver.id}&select=${RIDE_COLUMNS}`),
+    );
+    expect(list.request.headers.get('Authorization')).toBe('Bearer another-token');
+    list.flush([{ ...rideRow, driver_id: otherDriver.id }]);
+    http.expectOne(countsUrl).flush([{ ride_id: RIDE_ID, confirmed_count: 2 }]);
+    await navigation;
+    expect(cancel.cancelled).toBe(false);
+    cancel.flush(cancellationResponse(0, 2));
+    await harness.fixture.whenStable();
+
+    expect(harness.routeNativeElement!.textContent).toContain('Agendada');
+    expect(
+      harness.routeNativeElement!.querySelector('[aria-labelledby="ride-history-title"]'),
+    ).toBeNull();
+  });
+
+  it('shows two penalty points only when the server reports them', async () => {
+    setMinutesUntilDeparture(61);
+    await showRideWithSeats();
+    await openCancellation();
+    setMinutesUntilDeparture(59);
+
+    submitCancellation().flush(cancellationResponse(2, 0));
+    await harness.fixture.whenStable();
+
+    expect(detailsView().querySelector('[role="status"]')?.textContent).toContain(
+      '2 pontos de penalidade foram adicionados.',
+    );
+  });
+
+  it('submits an open confirmation at departure and displays the server rejection', async () => {
+    setMinutesUntilDeparture(59);
+    await showRideWithSeats();
+    await openCancellation();
+    setMinutesUntilDeparture(0);
+
+    submitCancellation().flush(
+      { code: 'PT409', message: 'ride_cancel_window_closed' },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await harness.fixture.whenStable();
+
+    expect(detailsView().querySelector('[role="alert"]')?.textContent).toContain(
+      'O prazo para cancelar a carona terminou.',
+    );
+    expect(detailsView().textContent).toContain('Agendada');
+    expect(confirmationButton()?.disabled).toBe(true);
+    confirmationButton()?.click();
+    http.expectNone(cancelRideUrl);
+  });
+
+  it('keeps the confirmation open after a lost response and accepts an already-cancelled retry', async () => {
+    setMinutesUntilDeparture(59);
+    await showRideWithSeats();
+    await openCancellation();
+
+    submitCancellation().error(new ProgressEvent('error'));
+    await harness.fixture.whenStable();
+
+    expect(detailsView().querySelector('[role="alert"]')?.textContent).toContain(
+      'Não foi possível confirmar o cancelamento da carona.',
+    );
+    expect(confirmationButton()?.textContent).toContain('Tentar novamente');
+    expect(confirmationButton()?.disabled).toBe(false);
+    expect(detailsView().textContent).toContain('Agendada');
+
+    setMinutesUntilDeparture(0);
+    submitCancellation().flush(cancellationResponse(0, 0, true));
+    await harness.fixture.whenStable();
+
+    const outcome = detailsView().querySelector('[role="status"]')?.textContent;
+    expect(outcome).toContain('Esta carona já estava cancelada.');
+    expect(outcome).not.toContain('Nenhum ponto');
+    expect(detailsView().querySelector('[role="alert"]')).toBeNull();
+    expect(cancellationButton()).toBeNull();
+  });
+
+  it('coordinates cancellation and seat updates on the same page', async () => {
+    setMinutesUntilDeparture(61);
+    await showRideWithSeats();
+    enterTotal(await openSeatForm(), 4);
+    const seats = submitSeats(4);
+    await vi.waitFor(() => expect(cancellationButton()?.disabled).toBe(true));
+    cancellationButton()?.click();
+    http.expectNone(cancelRideUrl);
+
+    seats.flush([{ total_seats: 4, available_seats: 3 }]);
+    await harness.fixture.whenStable();
+    enterTotal(await openSeatForm(), 2);
+    await openCancellation();
+    const cancel = submitCancellation();
+    await vi.waitFor(() => expect(saveSeatsButton().disabled).toBe(true));
+    detailsView()
+      .querySelector('form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    http.expectNone(updateSeatsUrl);
+
+    cancel.flush(cancellationResponse(0, 1));
+    await harness.fixture.whenStable();
+
+    expect(detailsView().textContent).toContain('Cancelada');
+    expect(detailsView().textContent).not.toContain('vagas disponíveis');
+    expect(detailsView().textContent).not.toContain('Vagas atualizadas com sucesso.');
+    expect(editSeatsButton()).toBeUndefined();
+    expect(detailsView().querySelector('form')).toBeNull();
+  });
+
+  it('restores the pending cancellation after navigating from A to B and back', async () => {
+    setMinutesUntilDeparture(61);
+    const firstPage = await showRideWithSeats();
+    await openCancellation();
+    const cancel = submitCancellation();
+
+    const secondId = 'e4303a10-55fa-4ae3-9592-8b2ad5e30102';
+    expect(await showRideWithSeats({ ...rideRow, id: secondId })).toBe(firstPage);
+    expect(cancel.cancelled).toBe(false);
+    expect(cancellationButton()?.disabled).toBe(false);
+    expect(confirmationButton()).toBeNull();
+
+    expect(await showRideWithSeats()).toBe(firstPage);
+    expect(cancellationButton()?.disabled).toBe(true);
+    expect(confirmationButton()?.disabled).toBe(true);
+    expect(editSeatsButton()?.disabled).toBe(true);
+    confirmationButton()?.click();
+    http.expectNone(cancelRideUrl);
+
+    cancel.error(new ProgressEvent('error'));
+    await harness.fixture.whenStable();
+    expect(detailsView().querySelector('[role="alert"]')?.textContent).toContain(
+      'Não foi possível confirmar o cancelamento da carona.',
+    );
+
+    submitCancellation().flush(cancellationResponse(0, 0));
+    await harness.fixture.whenStable();
+    expect(detailsView().textContent).toContain('Cancelada');
+  });
+
+  it('applies a cancellation that resolves during the return read of the ride', async () => {
+    setMinutesUntilDeparture(61);
+    const firstPage = await showRideWithSeats();
+    await openCancellation();
+    const cancel = submitCancellation();
+
+    const secondId = 'e4303a10-55fa-4ae3-9592-8b2ad5e30102';
+    await showRideWithSeats({ ...rideRow, id: secondId });
+    const { navigation, request } = await startNavigation(RIDE_ID);
+    request.flush([rideRow]);
+    const counts = http.expectOne(countsUrl);
+    cancel.flush(cancellationResponse(0, 2));
+    expect(detailsView().textContent).toContain('Agendada');
+
+    counts.flush([{ ride_id: RIDE_ID, confirmed_count: 0 }]);
+    expect(await navigation).toBe(firstPage);
+    expect(detailsView().textContent).toContain('Cancelada');
+    expect(detailsView().textContent).not.toContain('vagas disponíveis');
+    expect(cancellationButton()).toBeNull();
   });
 
   it('resolves the ride and its authorized seat aggregate before activating details', async () => {
