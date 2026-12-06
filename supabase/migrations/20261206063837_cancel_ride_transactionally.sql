@@ -193,12 +193,12 @@ WHEN (NEW.status IN ('PENDING', 'CONFIRMED'))
 EXECUTE FUNCTION private.guard_booking_capacity();
 
 -- Check the caller before entering the security-definer trigger function.
--- Internal cancellation can mark bookings CANCELLED; client changes must also
--- take the ride lock before changing booking history.
+-- Only trusted writes of CANCELLED bypass the guard so cancellation can
+-- update its bookings after marking the ride CANCELLED.
 CREATE OR REPLACE TRIGGER bookings_capacity_update_guard
 AFTER UPDATE OF status, ride_id ON public.bookings
 FOR EACH ROW
-WHEN ((NEW.status IN ('PENDING', 'CONFIRMED') OR current_user IN ('anon', 'authenticated')) AND
+WHEN ((NEW.status <> 'CANCELLED' OR current_user IN ('anon', 'authenticated')) AND
       (OLD.status IS DISTINCT FROM NEW.status OR OLD.ride_id IS DISTINCT FROM NEW.ride_id))
 EXECUTE FUNCTION private.guard_booking_capacity();
 

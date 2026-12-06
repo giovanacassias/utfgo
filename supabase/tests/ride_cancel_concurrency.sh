@@ -177,6 +177,20 @@ run_race 'Cancellation before completion' "$cancel" \
   "UPDATE public.bookings SET status = 'COMPLETED' WHERE id = '$booking' RETURNING status;" \
   'PT409: booking_ride_cancelled' 'CANCELLED|CANCELLED|3|2'
 
+for terminal_status in COMPLETED NO_SHOW; do
+  terminal_update="SET LOCAL ROLE service_role;
+SET LOCAL request.jwt.claims = '{\"role\":\"service_role\"}';
+UPDATE public.bookings SET status = '$terminal_status' WHERE id = '$booking' RETURNING status;"
+
+  reset_fixtures
+  run_race "Cancellation before service update to $terminal_status" "$cancel" "$terminal_update" \
+    'PT409: booking_ride_cancelled' 'CANCELLED|CANCELLED|3|2'
+
+  reset_fixtures
+  run_race "Service update to $terminal_status before cancellation" "$terminal_update" "$cancel" \
+    'CANCELLED|2|0|f' "CANCELLED|$terminal_status|0|2"
+done
+
 reset_fixtures
 run_race 'Confirmation before cancellation' "$confirm" "$cancel" 'CANCELLED|2|1|f' 'CANCELLED|CANCELLED|3|2'
 

@@ -8,3 +8,4 @@
 | #12 | [US21 — Autenticação com Supabase Auth, Guard e Interceptor](12-login-supabase-auth/spec.md) | implementada | Supabase Auth, guards assíncronos, authInterceptor, WalletService e mock JWT |
 | #18 | [US05 — Publicação de Carona](18-publicacao-de-carona/spec.md) | implementada | Publicação, Minhas caronas e detalhes; migrations Supabase pendentes de aplicação remota |
 | #19 | [US12 — Editar Vagas de Carona Publicada](19-editar-vagas-de-carona-publicada/spec.md) | implementada | Edição do total de vagas nos detalhes com teste de concorrência em PostgreSQL local |
+| #20 | [US13 — Cancelamento de Carona pelo Condutor](20-cancelamento-de-carona/spec.md) | implementada localmente | Cancelamento, devolução de fichas, penalidade e histórico. Aguarda revisão para publicação |

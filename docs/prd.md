@@ -100,7 +100,7 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 - **US12 — Editar Vagas de Carona Publicada** · `S` · Status: `Live`
   Como condutor, quero editar o total de vagas da minha carona agendada quando faltarem mais de 60 minutos. O total deve ser inteiro, de 1 a 4, e cobrir todas as reservas confirmadas. Uma redução preserva as reservas confirmadas e as solicitações pendentes. A implementação foi validada localmente. A aplicação das migrações no Supabase remoto ainda precisa ser verificada.
 - **US13 — Cancelamento de Carona pelo Condutor** · `M` · Status: `Ready`
-  Como condutor, quero cancelar carona (sem penalidade se >1h; estorno geral e +2 pontos ao condutor se <1h).
+  Como condutor, quero cancelar minha carona agendada antes da saída. O cancelamento devolve as fichas das reservas pendentes e confirmadas. Com 60 minutos ou mais de antecedência, o condutor fica isento. Com menos de 60 minutos, sua carteira recebe 2 pontos. A implementação foi testada localmente e aguarda revisão antes da publicação.
 - **US14 — Expiração por Falta de Início** · `S` · Status: `Draft`
   Como sistema, quero expirar caronas 1h após agendamento sem início, estornando reservas e punindo condutor (4 pts).
 - **US15 — Expiração por Falta de Finalização** · `S` · Status: `Draft`
@@ -145,7 +145,7 @@ Através do acompanhamento das métricas mensais do sistema: número de passagei
 | **RN04** | Documento de condutor vencido bloqueia novas caronas, mantendo permissões de passageiro e caronas agendadas intactas. |
 | **RN05/06** | Fichas (créditos) compradas apenas via gateway, não de forma arbitrária. Valor Fixo: R$ 2,00. |
 | **RN11** | É proibido oferecer ou reservar duas caronas com menos de 30 minutos de intervalo de agenda. |
-| **RN13/14** | Cancelamento antecipado (>1h) é isento; cancelamento tardio (<1h) gera +2 pontos de penalidade. |
+| **RN13/14** | Cancelamento antecipado (>1h) é isento; cancelamento tardio (<1h) gera +2 pontos de penalidade. Na US13, exatamente 60 minutos de antecedência é isento. |
 | **RN17/19** | Atingir 10 pontos na carteira suspende a função (reservar ou ofertar) por 1 mês automático. |
 | **RN21** | No-show de passageiro na origem retém 100% da ficha sem pontos adicionais de penalidade. |
 | **RN22** | No-show de condutor (carona expirada por falta de início): 4 pontos de penalidade. |

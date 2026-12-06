@@ -245,7 +245,7 @@ erDiagram
         string direction
         datetime departureTime
         int totalSeats "1 a 4, cobre as reservas confirmadas"
-        string status
+        string status "CANCELLED mantém a carona no histórico"
         datetime createdAt
     }
 
@@ -297,7 +297,7 @@ Estas regras descrevem o que as policies de acesso do Supabase devem garantir qu
 - **Regra de segurança de chaves:** A chave publicável (`sb_publishable_...`) é pública por design e pode ir para o Git; a chave secreta (`sb_secret_...`) concede acesso administrativo total, portanto **nunca** pode ser commitada no repositório nem exposta no frontend.
 - **Schema de domínio:** as migrações `create_domain_tables_and_rls` e `harden_rls_helper_functions` criaram no schema `public` as tabelas `users`, `driver_profiles`, `wallets`, `orders`, `payments`, `payouts`, `meeting_points`, `rides`, `bookings` e `disputes`, com RLS habilitado. `private.is_active_admin()` e `private.can_create_ride()` são funções auxiliares fora do schema exposto pela API.
 - **SQL versionado:** `supabase/schema.sql` recria as tabelas, funções e políticas em um projeto com Supabase Auth inicializado. Para atualizar um projeto existente, use o histórico em `supabase/migrations/`.
-- **Estado da integração:** o frontend usa Supabase Auth e PostgREST para as funcionalidades conectadas. A carteira é somente leitura nesta etapa; criação e alteração de pagamentos, reservas e outras escritas financeiras ainda não estão implementadas. A chave `service_role` nunca deve ir para o cliente.
+- **Estado da integração:** o frontend usa Supabase Auth e PostgREST para as funcionalidades conectadas. O cliente consulta sua carteira e as alterações de saldo e pontos da US13 são feitas apenas pela RPC de cancelamento. A criação de reservas e os fluxos de pagamento pelo gateway pertencem às histórias correspondentes. A chave `service_role` nunca deve ir para o cliente.
 
 > 🔒 Credenciais e segredos **jamais** aparecem no repositório. O arquivo `.env.example` disponibiliza apenas as chaves modelo sem credenciais reais.
 
@@ -313,6 +313,7 @@ Estas regras descrevem o que as policies de acesso do Supabase devem garantir qu
 | Carteira (consulta) | `/cofrinho` | `authGuard` | `WalletService` → Supabase PostgREST | US02 |
 | Caronas (lista, publicação e detalhes) | `/caronas`, `/caronas/nova`, `/caronas/:id` | `authGuard` | `RideService`, `MeetingPointsService` → Supabase PostgREST; vagas disponíveis via agregado autorizado de reservas confirmadas | US05 |
 | Edição de vagas | `/caronas/:id` | `authGuard` | `RideService` → RPC `update_ride_total_seats` | US12 |
+| Cancelamento pelo condutor | `/caronas/:id` | `authGuard` | `RideService` → RPC `cancel_ride` | US13 |
 | Pontos de encontro | `/pontos-de-encontro` | `authGuard`, `adminGuard` | `MeetingPointsService` → Supabase PostgREST | US04 |
 
 O `authInterceptor` acrescenta as credenciais exigidas somente às requisições Supabase. Os serviços da aplicação isolam os contratos PostgREST dos componentes; operações de pagamento não são executadas nesta etapa. As migrations da US05 versionadas em `supabase/migrations/` ainda precisam ser aplicadas e verificadas no projeto Supabase remoto.
@@ -320,6 +321,10 @@ O `authInterceptor` acrescenta as credenciais exigidas somente às requisições
 Na edição de vagas (US12), o `RideService` envia `POST /rest/v1/rpc/update_ride_total_seats` com o ID da carona (`p_ride_id`) e o novo total numérico (`p_total_seats`). A RPC autenticada retorna uma linha com `total_seats` e `available_seats`. O banco exige que o editor seja o dono da carona agendada, que faltem mais de 60 minutos para a saída e que o total inteiro de 1 a 4 cubra as reservas confirmadas.
 
 A edição e a confirmação de reservas disputam o bloqueio da mesma linha de `rides` e verificam a capacidade após o bloqueio. A redução altera o total da carona e preserva as reservas confirmadas e as solicitações pendentes. As migrações e o esquema consolidado da US12 foram validados em PostgreSQL 18 local. A aplicação no Supabase remoto ainda precisa ser verificada.
+
+No cancelamento (US13), `RideService` envia `POST /rest/v1/rpc/cancel_ride` com `p_ride_id`. A resposta inclui o estado `CANCELLED`, os pontos aplicados, o número de reservas com devolução e a indicação de cancelamento já concluído. O cliente apresenta o resultado nos detalhes e move a carona para o histórico.
+
+O banco valida o dono, o estado e o horário após bloquear a carona. Cancela as reservas pendentes e confirmadas e devolve seu custo em fichas. Quando faltam menos de 60 minutos para a saída, acrescenta 2 pontos à carteira do condutor na mesma transação. O estado da carona impede duplicação após nova tentativa. As gravações concorrentes de reservas compartilham a trava da carona. A migração e o esquema consolidado foram verificados em PostgreSQL 18 local. A aplicação no Supabase remoto ainda precisa ser verificada.
 
 ---
 
