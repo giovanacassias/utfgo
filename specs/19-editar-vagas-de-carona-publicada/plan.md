@@ -30,7 +30,7 @@ Executar uma tarefa por vez pelo `/utf-task`. Em cada tarefa de implementação,
   - **Teste primeiro:** com `HttpTestingController`, verificar que a chamada autenticada envia ID e novo total, que dados retornados atualizam o total e as vagas livres e que ausência de sessão impede o envio. Cobrir respostas de prazo expirado, conflito de capacidade e falha de rede.
   - **Implementação:** usar o interceptor, o endereço PostgREST e o mapeamento de erros existentes. Disponibilizar à página o resultado confirmado pelo servidor e erros que ela possa apresentar ao condutor.
 
-- [ ] **5. Exibir o formulário nos detalhes da carona.**
+- [x] **5. Exibir o formulário nos detalhes da carona.**
   - **Teste primeiro:** em `ride-details.page.spec.ts`, verificar que a ação aparece para o dono da carona agendada a 61 minutos, que o campo começa com o total atual e que as regras de titularidade, estado, prazo e valores inválidos são refletidas na tela.
   - **Implementação:** adicionar um campo numérico rotulado ao formulário reativo da página existente e aplicar as validações de preenchimento, intervalo e número inteiro.
 
