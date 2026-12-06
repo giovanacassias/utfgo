@@ -50,7 +50,7 @@
 
 ## Progresso do repositório
 
-Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes de roteamento e busca em pontos de encontro. **28 de 33 indicadores** estão marcados neste checklist. As marcações registram o estado técnico. A equipe ainda precisa saber explicar cada item na avaliação.
+Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes de roteamento e busca em pontos de encontro. Na Entrega 3, o ID3 foi marcado com base no manifesto, no service worker e no aviso offline publicados. A conferência no celular continua registrada no item. As marcações registram o estado técnico. A equipe ainda precisa saber explicar cada item na avaliação.
 
 **Verificação local.** Após os ajustes, o build de produção e o lint passaram, e `npm test` passou com 402 testes em 26 arquivos. Na auditoria inicial, `node --test apps/api/server.test.cjs` passou com 3 testes.
 
@@ -60,7 +60,7 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
   O [README](../README.md) aponta para o Figma. A navegação do protótipo e o acesso público ainda precisam de confirmação.
 - [x] **ID2:** Projetar interfaces responsivas com a abordagem Mobile-First, garantindo que o layout se adapte perfeitamente a diferentes resoluções (celulares, tablets e desktops).
   A casca usa gaveta no mobile e navegação lateral no desktop. A listagem de pontos adapta a grade a partir de `md`. A evidência vem do código.
-- [ ] **ID3:** Projetar a experiência de aplicativo nativo (PWA), configurando o manifest.webmanifest (ícones, cores de tema, splash screen e modo de exibição standalone) e prevendo o comportamento visual da interface em estados offline.
+- [x] **ID3:** Projetar a experiência de aplicativo nativo (PWA), configurando o manifest.webmanifest (ícones, cores de tema, splash screen e modo de exibição standalone) e prevendo o comportamento visual da interface em estados offline.
   O manifesto define os ícones, as cores e o modo standalone. O service worker permite reabrir a interface sem rede depois do primeiro acesso. Em modo offline, o app avisa sobre a conexão e desabilita ações que dependem do servidor. A instalação e a reabertura em modo avião ainda precisam ser verificadas em um celular.
 
 ## RA2 — Componentização e UI Declarativa Moderna
@@ -114,7 +114,7 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
 - [x] **ID21:** Implementar o fluxo de Autenticação e Gerenciamento de Sessão (JWT) conectando a aplicação aos serviços de identidade do BaaS (ex: Supabase Auth).
   Cadastro e sessão usam Supabase Auth; o token JWT da sessão autentica as requisições ao PostgREST.
 - [ ] **ID22:** Realizar o ciclo completo de operações CRUD (GET, POST, PUT, PATCH, DELETE) conectando a aplicação a um Backend-as-a-Service (ex: Supabase, PocketBase).
-  Auth, pontos de encontro e carteira leem dados via Supabase REST; pontos de encontro também permitem criar e atualizar. As escritas de pagamento estão indisponíveis e o CRUD de caronas segue pendente.
+  Pontos de encontro usam GET para consultar, POST para criar e PATCH para atualizar o estado ativo (exclusão lógica). Caronas podem ser publicadas, consultadas, editadas e canceladas. O item segue aberto porque o enunciado cita DELETE explicitamente e o fluxo de pontos usa PATCH para desativar.
 - [x] **ID23:** Implementar Functional Interceptors para injetar tokens de autenticação globalmente e tratar erros de forma centralizada.
   O interceptor adiciona credenciais apenas às requisições REST do Supabase e trata respostas 401; erros de rede são apresentados pelos Services.
 - [x] **ID24:** Aplicar validações em Formulários Reativos, exibindo mensagens de erro claras e desabilitando o botão de submit com base na validade do formulário.
@@ -127,9 +127,9 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
 - [x] **ID26:** Criar e gerenciar um repositório no GitHub utilizando a estrutura ágil do Gitflow (branches main e develop).
   O Git registra `main`, `develop` e branches `feature/*` locais e em `origin`.
 - [x] **ID27:** Colaborar ativamente realizando integrações via Pull Requests e resolução de conflitos.
-  O histórico registra os merges dos PRs #6, #7 e #9, além da integração entre branches de autenticação e carteira.
+  O [PR #7](https://github.com/giovanacassias/utfgo/pull/7) inclui o [merge que resolveu conflitos de autenticação e carteira](https://github.com/giovanacassias/utfgo/commit/68841d516dd1af5236a66d392e77a9a03f6d75ef).
 - [ ] **ID28:** Planejar, executar o processo de build moderno e realizar o deploy automatizado da aplicação em ambiente de produção (ex: Render, Vercel).
-  O build de produção passou localmente. Faltam evidência de deploy automatizado e URL pública de produção.
+  O [app público no Render](https://utfgo.onrender.com/) respondeu por HTTPS e serviu o build Angular, incluindo o service worker. Falta registrar a configuração de publicação automática da branch `main` no Render.
 
 ## RA8 — Engenharia de Software Assistida por IA (SDD e Orquestração)
 
@@ -140,7 +140,7 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
 - [x] **ID31 — Especificação Técnica:** A partir do PRD, instruir a IA a gerar um documento de especificação rigoroso (ssd.md — aqui, `docs/architecture.md`), detalhando explicitamente a arquitetura dos componentes Standalone e Services antes da geração do código fonte.
   O commit `96ee98f` registra a [arquitetura](architecture.md). As specs e planos detalham componentes e Services antes das respectivas tarefas de implementação. A escolha de backend no documento ainda precisa ser alinhada à regra de BaaS.
 - [x] **ID32 — Orquestração (MCP e Skills):** Configurar a IDE (ex: Antigravity) ativando Servidores MCP (Model Context Protocol, ex: Figma, Supabase) e utilizando Skills de Angular 20+ para que o Agente gere o código com o contexto exato do projeto.
-  A skill de Angular está em `.agents/skills/angular-developer`. Falta evidência no repositório de configuração e uso de MCP pela equipe.
+  A regra e a skill de Angular estão em `.agents/rules/01-angular-strict-rules.md` e `.agents/skills/angular-developer`. O MCP do Supabase foi usado para consultar o projeto UTFgo. O print dessa conversa deve acompanhar o PR da revisão.
 - [x] **ID33 — Validação e Testes (TDD):** Atuar como revisor técnico da IA. Orientar o agente a gerar testes unitários (.spec.ts) focados nas regras de negócio para validar rigorosamente a implementação gerada.
   Há testes de regras de negócio para autenticação, carteira e pontos de encontro, com planos de TDD e revisões registradas em [specs](../specs/README.md).
 
@@ -168,6 +168,6 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
 | --- | --- |
 | E1 | Escopo, Gitflow, checklist, Design System e Tailwind registrados. O README contém o link do Figma. Falta confirmar o acesso público e a navegação do protótipo. |
 | E2 | No MVP, cadastro e login por OTP, compra simulada de fichas e gestão de pontos de encontro foram implementados sobre o `json-server`. Os Services dessas áreas agora usam Supabase; caronas, histórico e perfil ainda usam telas provisórias. A conclusão do escopo mínimo e a submissão no Moodle seguem sem confirmação. |
-| E3 | Dados e sessão já usam Supabase. O CRUD de caronas, a aplicação completa em produção e a evidência do vídeo seguem pendentes. |
+| E3 | Dados e sessão usam Supabase e o app está publicado no Render. Os registros da revisão, a tag e o vídeo individual completam a entrega. |
 
-O [README](../README.md) já contém nome, descrição, autores e links para os documentos e o Figma. Ainda precisa refletir a stack atual, documentar `npm run dev`, incluir imagens das telas e receber a URL de produção quando houver deploy.
+O [README](../README.md) reúne a stack atual, as instruções de execução e a URL de produção. O protótipo no Figma está na seção de documentação.
