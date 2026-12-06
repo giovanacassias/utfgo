@@ -22,7 +22,7 @@ Executar uma tarefa por vez pelo `/utf-task`. Em cada tarefa de implementação,
   - **Teste primeiro:** aceitar somente inteiros de 1 a 4. Com uma reserva confirmada, aumentar de 2 para 4 e retornar 3 vagas livres. Com duas confirmadas e três pendentes, reduzir de 4 para 2 e retornar 0 vagas livres, preservando as cinco reservas. Rejeitar a redução para 1, além de valor ausente, 0, 5 e 2,5.
   - **Implementação:** validar o valor recebido antes de convertê-lo para inteiro. Na mesma transação, usar a contagem atual de `CONFIRMED`, gravar o novo total e retornar o total e a disponibilidade calculada.
 
-- [ ] **3. Garantir a capacidade em gravações concorrentes.**
+- [x] **3. Garantir a capacidade em gravações concorrentes.**
   - **Teste primeiro:** em duas sessões de banco, disputar a última vaga entre uma redução e uma confirmação. Exercitar as duas ordens de execução. Se a confirmação gravar primeiro e a redução ficar abaixo do mínimo, a redução falha. Se a redução gravar primeiro, a confirmação só prossegue se ainda houver vaga.
   - **Implementação:** serializar as operações pela mesma carona, reler a capacidade e a contagem depois de obter o bloqueio e aplicar a proteção ao caminho de confirmação existente. Conferir os caminhos de gravação permitidos pelo banco com os papéis reais da aplicação.
 
