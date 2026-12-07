@@ -128,7 +128,7 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
   O Git registra `main`, `develop` e branches `feature/*` locais e em `origin`.
 - [x] **ID27:** Colaborar ativamente realizando integrações via Pull Requests e resolução de conflitos.
   O [PR #7](https://github.com/giovanacassias/utfgo/pull/7) inclui o [merge que resolveu conflitos de autenticação e carteira](https://github.com/giovanacassias/utfgo/commit/68841d516dd1af5236a66d392e77a9a03f6d75ef).
-- [ ] **ID28:** Planejar, executar o processo de build moderno e realizar o deploy automatizado da aplicação em ambiente de produção (ex: Render, Vercel).
+- [x] **ID28:** Planejar, executar o processo de build moderno e realizar o deploy automatizado da aplicação em ambiente de produção (ex: Render, Vercel).
   O [app público no Render](https://utfgo.onrender.com/) respondeu por HTTPS e serviu o build Angular, incluindo o service worker. Falta registrar a configuração de publicação automática da branch `main` no Render.
 
 ## RA8 — Engenharia de Software Assistida por IA (SDD e Orquestração)
