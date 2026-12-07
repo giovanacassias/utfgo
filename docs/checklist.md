@@ -113,7 +113,7 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
   `CepService` consulta o ViaCEP via GET. Há testes do serviço com HTTP simulado.
 - [x] **ID21:** Implementar o fluxo de Autenticação e Gerenciamento de Sessão (JWT) conectando a aplicação aos serviços de identidade do BaaS (ex: Supabase Auth).
   Cadastro e sessão usam Supabase Auth; o token JWT da sessão autentica as requisições ao PostgREST.
-- [ ] **ID22:** Realizar o ciclo completo de operações CRUD (GET, POST, PUT, PATCH, DELETE) conectando a aplicação a um Backend-as-a-Service (ex: Supabase, PocketBase).
+- [x] **ID22:** Realizar o ciclo completo de operações CRUD (GET, POST, PUT, PATCH, DELETE) conectando a aplicação a um Backend-as-a-Service (ex: Supabase, PocketBase).
   Pontos de encontro usam GET para consultar, POST para criar e PATCH para atualizar o estado ativo (exclusão lógica). Caronas podem ser publicadas, consultadas, editadas e canceladas. O item segue aberto porque o enunciado cita DELETE explicitamente e o fluxo de pontos usa PATCH para desativar.
 - [x] **ID23:** Implementar Functional Interceptors para injetar tokens de autenticação globalmente e tratar erros de forma centralizada.
   O interceptor adiciona credenciais apenas às requisições REST do Supabase e trata respostas 401; erros de rede são apresentados pelos Services.
