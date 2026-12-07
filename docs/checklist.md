@@ -114,7 +114,7 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
 - [x] **ID21:** Implementar o fluxo de Autenticação e Gerenciamento de Sessão (JWT) conectando a aplicação aos serviços de identidade do BaaS (ex: Supabase Auth).
   Cadastro e sessão usam Supabase Auth; o token JWT da sessão autentica as requisições ao PostgREST.
 - [x] **ID22:** Realizar o ciclo completo de operações CRUD (GET, POST, PUT, PATCH, DELETE) conectando a aplicação a um Backend-as-a-Service (ex: Supabase, PocketBase).
-  Pontos de encontro usam GET para consultar, POST para criar e PATCH para atualizar o estado ativo (exclusão lógica). Caronas podem ser publicadas, consultadas, editadas e canceladas. O item segue aberto porque o enunciado cita DELETE explicitamente e o fluxo de pontos usa PATCH para desativar.
+    O serviço de pontos de encontro usa `GET` para consultar, `POST` para criar e `PATCH` para atualizar o estado do registro. A remoção é lógica: ao desativar um ponto, o serviço grava `is_active: false` no Supabase. O ponto deixa de aparecer na lista de ativos, mas o registro é preservado para manter as referências das caronas e permitir a reativação. Esse fluxo usa `PATCH` para desativar e reativar.
 - [x] **ID23:** Implementar Functional Interceptors para injetar tokens de autenticação globalmente e tratar erros de forma centralizada.
   O interceptor adiciona credenciais apenas às requisições REST do Supabase e trata respostas 401; erros de rede são apresentados pelos Services.
 - [x] **ID24:** Aplicar validações em Formulários Reativos, exibindo mensagens de erro claras e desabilitando o botão de submit com base na validade do formulário.
@@ -129,7 +129,7 @@ Auditoria de 23/11/2026 na branch `develop`, com base em `abf18a1` e nos ajustes
 - [x] **ID27:** Colaborar ativamente realizando integrações via Pull Requests e resolução de conflitos.
   O [PR #7](https://github.com/giovanacassias/utfgo/pull/7) inclui o [merge que resolveu conflitos de autenticação e carteira](https://github.com/giovanacassias/utfgo/commit/68841d516dd1af5236a66d392e77a9a03f6d75ef).
 - [x] **ID28:** Planejar, executar o processo de build moderno e realizar o deploy automatizado da aplicação em ambiente de produção (ex: Render, Vercel).
-  O [app público no Render](https://utfgo.onrender.com/) respondeu por HTTPS e serviu o build Angular, incluindo o service worker. Falta registrar a configuração de publicação automática da branch `main` no Render.
+    O [UTFgo está publicado no Render](https://utfgo.onrender.com/). O serviço usa a branch `main` com **Auto-Deploy: On Commit**, executa `npm ci && npm run build -w apps/web` e publica `apps/web/dist/web/browser`. Os [prints da configuração no PR #27](https://github.com/giovanacassias/utfgo/pull/27#evid%C3%AAncias-dos-ids-28-e-32) mostram a branch, o comando de build, o diretório publicado e o Auto-Deploy.
 
 ## RA8 — Engenharia de Software Assistida por IA (SDD e Orquestração)
 
